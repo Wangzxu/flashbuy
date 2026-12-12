@@ -1,0 +1,15 @@
+target/
+.idea/
+*.iml
+*.log
+.env
+application-local.yml
+.DS_Store
+out/
+.classpath
+.project
+.settings/
+*.class
+*.jar
+*.war
+.env.*

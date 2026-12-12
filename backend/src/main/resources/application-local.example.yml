@@ -1,0 +1,4 @@
+# 复制为同目录的 application-local.yml，并填写本机 MySQL 密码。
+spring:
+  datasource:
+    password: "${MYSQL_PASSWORD:replace-with-your-local-password}"
