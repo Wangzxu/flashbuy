@@ -2,7 +2,11 @@
 
 一个用于亲手学习 Java 后端的秒杀项目。前端复用原项目，后端从基础架构开始逐步实现。
 
-目前已接入 MySQL 和 MyBatis，包含商品列表、按 ID 查询商品两个接口。登录用户表和测试账号已准备，登录、Redis 登录态和下单业务按学习计划继续实现。
+目前已接入 MySQL 和 MyBatis，包含商品列表、按 ID 查询商品和手机号密码登录接口。登录会查询数据库并使用 BCrypt 校验密码；Redis 登录态和下单业务按学习计划继续实现。
+
+登录 DTO、用户实体、用户 VO 与账号状态的使用说明见 [backend/LOGIN.md](backend/LOGIN.md)。
+
+Redis 工具类和登录 token 的使用示例见 [backend/REDIS.md](backend/REDIS.md)。
 
 ## 代码来源
 
@@ -60,10 +64,10 @@ mvn spring-boot:run
 - 启动检查：`http://localhost:8081/api/health`，返回 `{"status":"UP"}`。
 - 登录页预览：`http://localhost:8081/login/to_login`。
 - 默认端口是 `8081`，避免与原项目常用的 `8080` 冲突。
-- 当前已接入本机 `flashbuy` 数据库，需要启动 MySQL；Redis 和 RabbitMQ 后续再加入。
+- 当前已接入本机 `flashbuy` 数据库和 Redis 工具，使用对应功能时需要启动 MySQL、Redis；RabbitMQ 后续再加入。
 - 数据源与 Mapper XML 扫描配置位于 `backend/src/main/resources/application.yml`，本机密码由自动导入的 `application-local.yml` 提供；该本机文件已被 Git 忽略，也可使用 `MYSQL_PASSWORD` 环境变量覆盖。
 - 新检出项目时，将 `backend/src/main/resources/application-local.example.yml` 复制为同目录的 `application-local.yml`，填写自己的 MySQL 密码，并按 `backend/sql/README.md` 初始化数据库。
-- 商品查询接口已实现；页面按钮暂时不能完成登录或购买。
+- 登录页已接入数据库校验，成功后显示“登录成功”；购买功能后续实现。
 - 前端源码只保留在 `frontend`；Maven 会把页面和资源打进后端，无需手动复制第二份。
 
 打包命令：

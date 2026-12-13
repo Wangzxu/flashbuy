@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS `miaosha_user` (
     `mobile` VARCHAR(11) NOT NULL COMMENT '登录手机号',
     `password_hash` VARCHAR(255) NOT NULL COMMENT 'BCrypt密码哈希，不存储明文密码',
     `nickname` VARCHAR(64) NOT NULL COMMENT '用户昵称',
+    `status` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '账号状态：0禁用，1正常',
     `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间（北京时间）',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_miaosha_user_mobile` (`mobile`)
@@ -27,6 +28,6 @@ ON DUPLICATE KEY UPDATE `id` = `id`;
 
 COMMIT;
 
-SELECT `id`, `mobile`, `nickname`, `create_time`
+SELECT `id`, `mobile`, `nickname`, `status`, `create_time`
 FROM `miaosha_user`
 ORDER BY `id`;

@@ -32,6 +32,8 @@ public enum ResultStatusOrder {
     RESIGETR_SUCCESS(20000, "注册成功!"),
     RESIGETER_FAIL(200001, "注册失败!"),
     CODE_FAIL(200002, "验证码不一致!"),
+    LOGIN_FAILED(20001, "手机号或密码错误"),
+    ACCOUNT_DISABLED(20002, "账号已禁用"),
 
     /**
      * check

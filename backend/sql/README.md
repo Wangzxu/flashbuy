@@ -37,7 +37,15 @@ SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/login.sql;
 
 上述账号是本地学习用的样例。数据库只保存 BCrypt 哈希；登录代码应通过 `matches(输入密码, 数据库哈希)` 校验，不能重新生成随机哈希后直接比较字符串。
 
-用户表字段为 `id`、`mobile`、`password_hash`、`nickname`、`create_time`，手机号有唯一索引。用户接口返回的 VO 应只选择用户信息字段，不包含 `password_hash`。
+用户表字段为 `id`、`mobile`、`password_hash`、`nickname`、`status`、`create_time`，手机号有唯一索引。`status` 为 `1` 表示正常、`0` 表示禁用，默认正常。用户接口返回的 VO 不包含 `password_hash`。
+
+已有旧版用户表时，执行下面的升级脚本增加状态字段；`CREATE TABLE IF NOT EXISTS` 不会自动更新已存在的表结构：
+
+```sql
+SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/migrations/001_add_user_status.sql;
+```
+
+升级脚本可以重复执行，不修改已有账号信息或状态值。
 
 ## 测试商品
 
