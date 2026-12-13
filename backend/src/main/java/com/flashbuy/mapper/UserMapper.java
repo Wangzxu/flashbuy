@@ -8,4 +8,5 @@ import org.apache.ibatis.annotations.Param;
 public interface UserMapper {
 
     MiaoshaUser getUserByMobile(@Param("mobile") String mobile);
+    MiaoshaUser getUserById(@Param("id") Long id);
 }

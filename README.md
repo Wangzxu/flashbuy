@@ -2,7 +2,7 @@
 
 一个用于亲手学习 Java 后端的秒杀项目。前端复用原项目，后端从基础架构开始逐步实现。
 
-目前已接入 MySQL 和 MyBatis，包含商品列表、按 ID 查询商品和手机号密码登录接口。登录会查询数据库并使用 BCrypt 校验密码；Redis 登录态和下单业务按学习计划继续实现。
+目前已接入 MySQL、MyBatis 和 Redis，包含商品列表、商品详情、用户登录和当前用户查询。登录采用 Redis 共享 token 与 HttpOnly Cookie；秒杀下单业务按学习计划继续实现。
 
 登录 DTO、用户实体、用户 VO 与账号状态的使用说明见 [backend/LOGIN.md](backend/LOGIN.md)。
 
@@ -98,6 +98,8 @@ java -jar target/flashbuy-backend-0.0.1-SNAPSHOT.jar
 | --- | --- |
 | `GET /goods/list` | 当前已实现的商品列表 JSON 接口 |
 | `POST /login/do_login` | 登录 |
+| `GET /user/me` | 根据 token Cookie 查询当前用户 |
+| `POST /login/logout` | 撤销当前 token 并清除 Cookie，支持重复退出 |
 | `GET /goods/to_list` | 商品列表模板及模型数据 |
 | `GET /goods/detail/{goodsId}` | 商品详情数据 |
 | `GET /miaosha/verifyCode` | 秒杀验证码 |

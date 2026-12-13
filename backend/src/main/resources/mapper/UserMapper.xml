@@ -8,4 +8,9 @@
         FROM miaosha_user
         WHERE mobile = #{mobile}
     </select>
+    <select id="getUserById" resultType="com.flashbuy.entity.MiaoshaUser">
+        SELECT id, mobile, password_hash, nickname, status, create_time
+        FROM miaosha_user
+        WHERE id = #{id}
+    </select>
 </mapper>

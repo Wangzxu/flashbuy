@@ -1,6 +1,8 @@
 package com.flashbuy.service;
 
-import com.flashbuy.common.ApiResponse;
+import com.flashbuy.common.ResultStatusOrder;
+import com.flashbuy.exception.LoginException;
+import com.flashbuy.service.model.LoginResult;
 import com.flashbuy.dto.LoginDto;
 import com.flashbuy.entity.MiaoshaUser;
 import com.flashbuy.mapper.UserMapper;
@@ -8,51 +10,80 @@ import com.flashbuy.service.impl.UserServiceImpl;
 import com.flashbuy.vo.UserVo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class UserServiceTest {
     private final UserMapper mapper = mock(UserMapper.class);
-    private final UserServiceImpl service = new UserServiceImpl();
+    private final LoginTokenService tokens = mock(LoginTokenService.class);
+    private final UserServiceImpl service = new UserServiceImpl(mapper, tokens);
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(service, "userMapper", mapper);
+        when(tokens.issueToken(1L)).thenReturn("0123456789abcdef0123456789abcdef");
     }
 
     @Test
     void correctPasswordReturnsUserWithoutPassword() {
         when(mapper.getUserByMobile("13800000001")).thenReturn(user(1));
-        ApiResponse<UserVo> response = service.login(login("Test123456"));
+        LoginResult response = service.login(login("Test123456"));
         assertThat(response).isNotNull();
-        assertThat(response.getCode()).isZero();
-        assertThat(response.getData().getMobile()).isEqualTo("13800000001");
-        assertThat(response.getData().getId()).isEqualTo(1L);
+        assertThat(response.getUser().getMobile()).isEqualTo("13800000001");
+        assertThat(response.getUser().getId()).isEqualTo(1L);
+        assertThat(response.getToken()).isEqualTo("0123456789abcdef0123456789abcdef");
     }
 
     @Test
     void missingUserAndWrongPasswordHaveSameFailure() {
-        ApiResponse<UserVo> missing = service.login(login("Test123456"));
+        LoginException missing = assertThrows(LoginException.class,
+                () -> service.login(login("Test123456")));
         when(mapper.getUserByMobile("13800000001")).thenReturn(user(1));
-        ApiResponse<UserVo> wrong = service.login(login("Wrong123456"));
+        LoginException wrong = assertThrows(LoginException.class,
+                () -> service.login(login("Wrong123456")));
         assertThat(missing).isNotNull();
         assertThat(wrong).isNotNull();
-        assertThat(missing.getCode()).isNotZero().isEqualTo(wrong.getCode());
+        assertThat(missing.getError()).isEqualTo(wrong.getError());
         assertThat(missing.getMessage()).isEqualTo(wrong.getMessage());
-        assertThat(wrong.getData()).isNull();
+        verify(tokens, never()).issueToken(anyLong());
     }
 
     @Test
     void disabledAndUnknownStatusCannotLogin() {
         for (Integer status : new Integer[]{0, null, 9}) {
             when(mapper.getUserByMobile("13800000001")).thenReturn(user(status));
-            ApiResponse<UserVo> response = service.login(login("Test123456"));
-            assertThat(response).isNotNull();
-            assertThat(response.getCode()).isNotZero();
-            assertThat(response.getData()).isNull();
+            LoginException error = assertThrows(LoginException.class,
+                    () -> service.login(login("Test123456")));
+            assertThat(error.getError()).isEqualTo(ResultStatusOrder.ACCOUNT_DISABLED);
         }
+        verify(tokens, never()).issueToken(anyLong());
+    }
+
+    @Test
+    void profileReadsCurrentAccountStatusAndRevokesDisabledSession() {
+        when(tokens.getUserId("token")).thenReturn(1L);
+        when(mapper.getUserById(1L)).thenReturn(user(1));
+        assertThat(service.getCurrentUser("token").getId()).isEqualTo(1L);
+        when(mapper.getUserById(1L)).thenReturn(user(0));
+        LoginException error = assertThrows(LoginException.class,
+                () -> service.getCurrentUser("token"));
+        assertThat(error.getError()).isEqualTo(ResultStatusOrder.LOGIN_EXPIRED);
+        verify(tokens).revoke("token");
+    }
+
+    @Test
+    void expiredTokenDoesNotQueryDatabase() {
+        when(tokens.getUserId("missing")).thenReturn(null);
+        assertThrows(LoginException.class, () -> service.getCurrentUser("missing"));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void deletedUserRevokesSession() {
+        when(tokens.getUserId("token")).thenReturn(1L);
+        assertThrows(LoginException.class, () -> service.getCurrentUser("token"));
+        verify(tokens).revoke("token");
     }
 
     private LoginDto login(String password) {

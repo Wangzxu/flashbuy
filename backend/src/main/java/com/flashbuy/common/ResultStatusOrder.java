@@ -34,6 +34,8 @@ public enum ResultStatusOrder {
     CODE_FAIL(200002, "验证码不一致!"),
     LOGIN_FAILED(20001, "手机号或密码错误"),
     ACCOUNT_DISABLED(20002, "账号已禁用"),
+    LOGIN_EXPIRED(40102, "登录已过期，请重新登录"),
+    SERVICE_UNAVAILABLE(10009, "服务暂不可用，请稍后重试"),
 
     /**
      * check
