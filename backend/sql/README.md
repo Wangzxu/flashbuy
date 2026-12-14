@@ -3,7 +3,7 @@
 - 数据库：`flashbuy`
 - 地址：`127.0.0.1:3306`
 - 字符集：`utf8mb4`
-- 表：`goods`（基础商品）、`miaosha_goods`（秒杀商品）、`miaosha_user`（登录用户）
+- 表：`goods`（基础商品）、`miaosha_goods`（秒杀商品）、`miaosha_user`（登录用户）、`order_info`（订单）、`miaosha_order`（秒杀购买记录）
 - 关联：`goods.id = miaosha_goods.goods_id`
 - 当前约定每件商品只有一条秒杀记录，通过 `goods_id` 的唯一索引保证。
 
@@ -20,6 +20,7 @@ mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -p
 ```sql
 SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/init.sql;
 SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/login.sql;
+SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/order.sql;
 ```
 
 也可以在 Navicat 中打开 `init.sql`，连接本机 MySQL 后执行完整脚本。
@@ -27,6 +28,10 @@ SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/login.sql;
 脚本会创建学习库和两张表，并插入各 5 条数据。已有的相同主键或同商品活动会保留原数据；重复执行不会清表、重置库存或刷新活动时间。
 
 `login.sql` 会另外创建登录用户表，并插入两个测试账号。已有相同 ID 或手机号的用户会保留原数据和密码。
+
+`order.sql` 创建两张订单表，不插入订单样例。`miaosha_order.order_id` 关联
+`order_info.id`，`(user_id, goods_id)` 唯一约束防止同一用户重复购买同一秒杀商品。
+订单通过下单接口生成，接口及事务说明见 [../ORDER.md](../ORDER.md)。
 
 ## 登录测试账号
 

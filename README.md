@@ -2,11 +2,13 @@
 
 一个用于亲手学习 Java 后端的秒杀项目。前端复用原项目，后端从基础架构开始逐步实现。
 
-目前已接入 MySQL、MyBatis 和 Redis，包含商品列表、商品详情、用户登录和当前用户查询。登录采用 Redis 共享 token 与 HttpOnly Cookie；秒杀下单业务按学习计划继续实现。
+目前已接入 MySQL、MyBatis 和 Redis，包含商品列表、商品详情、用户登录、当前用户查询、退出登录与同步秒杀下单。登录采用 Redis 共享 token 与 HttpOnly Cookie；下单通过条件扣库存、本地事务和唯一约束保证失败回滚与限购。订单详情、前端购买联调、Redis 库存预扣和消息队列按学习计划继续实现。
 
 登录 DTO、用户实体、用户 VO 与账号状态的使用说明见 [backend/LOGIN.md](backend/LOGIN.md)。
 
 Redis 工具类和登录 token 的使用示例见 [backend/REDIS.md](backend/REDIS.md)。
+
+同步秒杀的表结构、Mapper、异常处理与接口约定见 [backend/ORDER.md](backend/ORDER.md)。
 
 ## 代码来源
 
@@ -38,8 +40,8 @@ flashbuy/
         │   │   └── util/          必要的工具方法
         │   └── resources/
         │       ├── application.yml
-        │       └── mapper/        后续存放 Mapper XML
-        └── test/java/com/flashbuy/ 后续存放测试
+        │       └── mapper/        MyBatis Mapper XML
+        └── test/java/com/flashbuy/ 登录、下单和事务回滚测试
 ```
 
 ## 打开与启动
@@ -67,7 +69,7 @@ mvn spring-boot:run
 - 当前已接入本机 `flashbuy` 数据库和 Redis 工具，使用对应功能时需要启动 MySQL、Redis；RabbitMQ 后续再加入。
 - 数据源与 Mapper XML 扫描配置位于 `backend/src/main/resources/application.yml`，本机密码由自动导入的 `application-local.yml` 提供；该本机文件已被 Git 忽略，也可使用 `MYSQL_PASSWORD` 环境变量覆盖。
 - 新检出项目时，将 `backend/src/main/resources/application-local.example.yml` 复制为同目录的 `application-local.yml`，填写自己的 MySQL 密码，并按 `backend/sql/README.md` 初始化数据库。
-- 登录页已接入数据库校验，成功后显示“登录成功”；购买功能后续实现。
+- 登录页已接入数据库校验，成功后显示“登录成功”；后端同步下单接口已实现，原前端购买流程仍待联调。
 - 前端源码只保留在 `frontend`；Maven 会把页面和资源打进后端，无需手动复制第二份。
 
 打包命令：
@@ -100,12 +102,13 @@ java -jar target/flashbuy-backend-0.0.1-SNAPSHOT.jar
 | `POST /login/do_login` | 登录 |
 | `GET /user/me` | 根据 token Cookie 查询当前用户 |
 | `POST /login/logout` | 撤销当前 token 并清除 Cookie，支持重复退出 |
+| `POST /miaosha/do_miaosha` | 当前同步秒杀下单，JSON 请求传 `goodsId`，成功返回订单 ID |
 | `GET /goods/to_list` | 商品列表模板及模型数据 |
 | `GET /goods/detail/{goodsId}` | 商品详情数据 |
 | `GET /miaosha/verifyCode` | 秒杀验证码 |
 | `GET /miaosha/path` | 获取秒杀路径 |
 | `POST /miaosha/{path}/do_miaosha` | 提交秒杀 |
 | `GET /miaosha/result` | 查询秒杀结果 |
-| `GET /order/detail` | 查询订单详情 |
+| `GET /order/detail/{orderId}` | 下一步实现，查询当前用户自己的订单详情 |
 
 接口参数与响应结构以原页面对应 AJAX 代码为对照；原页面对错误信息存在 `message`、`msg` 的不同用法，联调时再统一。

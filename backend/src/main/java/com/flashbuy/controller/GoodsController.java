@@ -21,7 +21,7 @@ public class GoodsController {
     GoodsService goodsService;
 
     @GetMapping("/detail/{id}")
-    public ApiResponse<GoodsVo> getGoodsDetail(@PathVariable Integer id) {
+    public ApiResponse<GoodsVo> getGoodsDetail(@PathVariable Long id) {
         return goodsService.getGoodById(id);
     }
 

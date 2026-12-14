@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.flashbuy.mapper.OrderMapper">
+
+    <insert id="insertOrder" parameterType="com.flashbuy.entity.OrderInfo"
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO order_info
+            (user_id, goods_id, goods_name, goods_count, goods_price,
+             status, create_time, pay_time)
+        VALUES
+            (#{userId}, #{goodsId}, #{goodsName}, #{goodsCount}, #{goodsPrice},
+             #{status}, #{createTime}, #{payTime,jdbcType=TIMESTAMP})
+    </insert>
+
+</mapper>

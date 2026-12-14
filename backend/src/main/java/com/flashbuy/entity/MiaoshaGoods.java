@@ -7,6 +7,7 @@ import lombok.Setter;
 import org.apache.ibatis.type.Alias;
 
 import java.io.Serializable;
+import java.math.BigDecimal;
 import java.util.Date;
 
 @Setter
@@ -17,6 +18,7 @@ import java.util.Date;
 public class MiaoshaGoods implements Serializable {
     private Long id;
     private Long goodsId;
+    private BigDecimal miaoshaPrice;
     private Integer stockCount;
     private Date startDate;
     private Date endDate;

@@ -5,6 +5,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
+
 @Setter
 @Getter
 @AllArgsConstructor
@@ -15,6 +17,6 @@ public class Goods {
     private String goodsTitle;
     private String goodsImg;
     private String goodsDetail;
-    private Double goodsPrice;
+    private BigDecimal goodsPrice;
     private Integer goodsStock;
 }

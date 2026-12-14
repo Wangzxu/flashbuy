@@ -24,6 +24,7 @@ public enum ResultStatusOrder {
     SYSTEM_DB_ERROR(10006, "数据库系统错误"),
     FILE_ALREADY_DOWNLOAD(10007, "文件已经下载"),
     DATA_ALREADY_PEXISTS(10008, "数据已经存在"),
+    SERVICE_UNAVAILABLE(10009, "服务暂不可用，请稍后重试"),
 
 
     /**
@@ -35,7 +36,6 @@ public enum ResultStatusOrder {
     LOGIN_FAILED(20001, "手机号或密码错误"),
     ACCOUNT_DISABLED(20002, "账号已禁用"),
     LOGIN_EXPIRED(40102, "登录已过期，请重新登录"),
-    SERVICE_UNAVAILABLE(10009, "服务暂不可用，请稍后重试"),
 
     /**
      * check
@@ -62,37 +62,34 @@ public enum ResultStatusOrder {
     MIAO_SHA_OVER(40001, "商品已经秒杀完毕"),
     REPEATE_MIAOSHA(40002, "不能重复秒杀"),
     MIAOSHA_FAIL(40003, "秒杀失败"),
-    ORDER_GET_FAIL(40004, "订单获取失败");
+    ORDER_GET_FAIL(40004, "订单获取失败"),
 
-    /**
-     * 商品模块
-     */
-    private int code;
-    private String message;
+    // 保留上面的历史错误码，新下单流程使用以下明确区分的业务状态。
+    SECKILL_GOODS_NOT_FOUND(40005, "秒杀商品不存在"),
+    SECKILL_NOT_STARTED(40006, "秒杀尚未开始"),
+    SECKILL_ENDED(40007, "秒杀已经结束"),
+    STOCK_NOT_ENOUGH(40008, "商品已售罄"),
+    REPEAT_SECKILL(40009, "请勿重复秒杀"),
+
+    /** 商品模块，与秒杀活动状态分别定义。 */
+    GOODS_NOT_EXIST(50001, "商品不存在"),
+    GOODS_GET_FAIL(50002, "商品查询失败");
+
+    /** 枚举实例全局共享，错误码和提示保持不可变。 */
+    private final int code;
+    private final String message;
 
     private ResultStatusOrder(int code, String message) {
         this.code = code;
         this.message = message;
     }
 
-    private ResultStatusOrder(Object... args) {
-        this.message = String.format(this.message, args);
-    }
-
     public int getCode() {
         return this.code;
     }
 
-    public void setCode(int code) {
-        this.code = code;
-    }
-
     public String getMessage() {
         return this.message;
-    }
-
-    public void setMessage(String message) {
-        this.message = message;
     }
 
     public String getName() {

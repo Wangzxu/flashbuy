@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
 @Data
 public class GoodsVo extends Goods {
 
-    private Double miaoshaPrice;
+    private BigDecimal miaoshaPrice;
     private Integer stockCount;
     private LocalDateTime startDate;
     private LocalDateTime endDate;

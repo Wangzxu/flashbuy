@@ -26,7 +26,7 @@ public class GoodsServiceImpl implements GoodsService {
     private static Logger logger = LoggerFactory.getLogger(GoodsServiceImpl.class);
 
     @Override
-    public ApiResponse<GoodsVo> getGoodById(Integer id) {
+    public ApiResponse<GoodsVo> getGoodById(Long id) {
         try {
             if(id < 0) return ApiResponse.fail(ResultStatusOrder.ORDER_NOT_EXIST);
             GoodsVo goodsVo = goodsMapper.selectGoodsById(id);

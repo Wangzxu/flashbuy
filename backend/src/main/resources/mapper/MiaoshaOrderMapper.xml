@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.flashbuy.mapper.MiaoshaOrderMapper">
+
+    <resultMap id="MiaoshaOrderResultMap" type="com.flashbuy.entity.MiaoshaOrder">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="goods_id" property="goodsId"/>
+        <result column="order_id" property="orderId"/>
+    </resultMap>
+
+    <select id="selectMiaoshaOrder" resultMap="MiaoshaOrderResultMap">
+        SELECT id, user_id, goods_id, order_id
+        FROM miaosha_order
+        WHERE user_id = #{userId}
+          AND goods_id = #{goodsId}
+    </select>
+
+    <select id="selectMiaoshaOrderForUpdate" resultMap="MiaoshaOrderResultMap">
+        SELECT id, user_id, goods_id, order_id
+        FROM miaosha_order
+        WHERE user_id = #{userId}
+          AND goods_id = #{goodsId}
+        FOR UPDATE
+    </select>
+
+    <insert id="insertMiaoshaOrder" parameterType="com.flashbuy.entity.MiaoshaOrder"
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO miaosha_order (user_id, goods_id, order_id)
+        VALUES (#{userId}, #{goodsId}, #{orderId})
+    </insert>
+
+</mapper>

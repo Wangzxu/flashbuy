@@ -10,7 +10,7 @@ public interface GoodsService {
     /*
     获取单个商品
      */
-    public ApiResponse<GoodsVo> getGoodById(Integer goodsId);
+    public ApiResponse<GoodsVo> getGoodById(Long goodsId);
 
     /*
     获取全部商品
