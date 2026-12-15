@@ -1,6 +1,7 @@
 package com.flashbuy.mapper;
 
 import com.flashbuy.common.OrderStatus;
+import com.flashbuy.entity.Goods;
 import com.flashbuy.entity.MiaoshaOrder;
 import com.flashbuy.entity.OrderInfo;
 import com.flashbuy.vo.GoodsVo;
@@ -134,6 +135,61 @@ class SeckillMapperTest {
         assertThat(goodsMapper.selectGoodsById(GOODS_ID).getStockCount()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM order_info", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM miaosha_order", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void readsOwnOrderWithAllSnapshotFieldsAndPaymentTime() {
+        OrderInfo order = newOrder(1L);
+        order.setStatus(OrderStatus.PAID.getCode());
+        order.setPayTime(CREATED_AT.plusMinutes(1));
+        orderMapper.insertOrder(order);
+
+        OrderInfo loaded = orderMapper.selectOrderByIdAndUserId(order.getId(), 1L);
+
+        assertThat(loaded.getId()).isEqualTo(order.getId());
+        assertThat(loaded.getUserId()).isEqualTo(1L);
+        assertThat(loaded.getGoodsId()).isEqualTo(GOODS_ID);
+        assertThat(loaded.getGoodsName()).isEqualTo(order.getGoodsName());
+        assertThat(loaded.getGoodsCount()).isEqualTo(1);
+        assertThat(loaded.getGoodsPrice()).isEqualByComparingTo("19.90");
+        assertThat(loaded.getStatus()).isEqualTo(OrderStatus.PAID.getCode());
+        assertThat(loaded.getCreateTime()).isEqualTo(CREATED_AT);
+        assertThat(loaded.getPayTime()).isEqualTo(CREATED_AT.plusMinutes(1));
+    }
+
+    @Test
+    void orderLookupDoesNotExposeOtherUsersOrders() {
+        OrderInfo order = newOrder(1L);
+        orderMapper.insertOrder(order);
+
+        assertThat(orderMapper.selectOrderByIdAndUserId(order.getId(), 2L)).isNull();
+        assertThat(orderMapper.selectOrderByIdAndUserId(999L, 1L)).isNull();
+        OrderInfo owned = orderMapper.selectOrderByIdAndUserId(order.getId(), 1L);
+        assertThat(owned).isNotNull();
+        assertThat(owned.getPayTime()).isNull();
+    }
+
+    @Test
+    void orderSnapshotAndGoodsImageRemainReadableWithoutSeckillRecord() {
+        OrderInfo order = newOrder(1L);
+        orderMapper.insertOrder(order);
+        jdbc.update("DELETE FROM miaosha_goods WHERE goods_id = ?", GOODS_ID);
+        jdbc.update("UPDATE goods SET goods_name = ?, goods_price = ?, goods_img = ? WHERE id = ?",
+                "修改后的名称", new BigDecimal("39.99"), "/img/iphonex.png", GOODS_ID);
+
+        OrderInfo loaded = orderMapper.selectOrderByIdAndUserId(order.getId(), 1L);
+        Goods goods = goodsMapper.selectGoodsBaseById(loaded.getGoodsId());
+
+        assertThat(loaded.getGoodsName()).isEqualTo(order.getGoodsName());
+        assertThat(loaded.getGoodsPrice()).isEqualByComparingTo("19.90");
+        assertThat(goods.getId()).isEqualTo(GOODS_ID);
+        assertThat(goods.getGoodsName()).isEqualTo("修改后的名称");
+        assertThat(goods.getGoodsPrice()).isEqualByComparingTo("39.99");
+        assertThat(goods.getGoodsImg()).isEqualTo("/img/iphonex.png");
+        assertThat(goods.getGoodsTitle()).isEqualTo("商品标题");
+        assertThat(goods.getGoodsDetail()).isEqualTo("商品详情");
+        assertThat(goods.getGoodsStock()).isEqualTo(100);
+        assertThat(goodsMapper.selectGoodsBaseById(999L)).isNull();
     }
 
     private OrderInfo newOrder(Long userId) {

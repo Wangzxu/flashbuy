@@ -65,5 +65,65 @@ MyBatis 插入 `order_info` 时需使用 `useGeneratedKeys="true" keyProperty="i
 查询时同时限制 `order_info.id = orderId` 和 `order_info.user_id = loginUserId`，
 防止访问其他用户的订单。
 
+Mapper 已提供 `OrderMapper.selectOrderByIdAndUserId(orderId, userId)`，返回 `OrderInfo`，
+不存在或不属于当前用户时返回 `null`。Service 应先处理查不到订单的情况，
+再用 `GoodsMapper.selectGoodsBaseById(order.getGoodsId())` 读取基础商品的图片。
+基础商品查询不关联秒杀活动表，不要求活动仍然存在或处于进行中。
+组装 `OrderDetailVo` 时，`orderId` 取 `order.id`，名称、成交单价、数量、状态和时间
+均取订单快照；仅图片取基础商品信息，基础商品查不到时可保留图片为空。
+订单详情的 `OrderService` 和 `OrderController` 已实现，复用 `/order/**` 的登录拦截器。
+HTTP 状态约定：未登录或 token 失效为 401；订单不存在或属于其他用户为 404，
+业务码统一为 `ORDER_NOT_EXIST`；订单 ID 非正数、非数字或超出 Long 范围为 400 和
+`PARAM_ERROR`；数据库故障记录完整日志，返回 500 和 `SYSTEM_DB_ERROR`。
+
 当前 `miaosha_goods.goods_id` 唯一，每件商品只对应一场秒杀。
 未来支持多场活动时，应改为按用户与活动 ID 限购。
+
+### POST /order/cancel/{orderId}
+
+取消订单的 Service、Controller 和 Mapper 已实现。Mapper 操作如下：
+
+| 方法 | 作用 |
+| --- | --- |
+| `OrderMapper.selectOrderForUpdate(orderId, userId)` | 锁定查询自己的订单，不存在或属于别人时返回 `null` |
+| `OrderMapper.closeUnpaidOrder(orderId, userId)` | 只将自己的待支付订单从0改为2，成功修改返回1，未修改返回0 |
+| `GoodsMapper.restoreStock(goodsId, goodsCount)` | 恢复秒杀库存，数量必须大于0；无活动记录或数量非法返回0 |
+
+三个操作必须放入同一个 Service 事务中，`FOR UPDATE` 的锁才会持有到事务结束。
+锁定读取后，已关闭订单直接幂等成功，已支付订单拒绝取消；待支付订单才尝试条件关闭。
+仅在本次关闭影响行数为1时调用恢复库存，商品ID和数量取自订单。
+库存恢复影响行数不为1时应抛异常，使关闭订单也回滚。
+恢复库存方法本身不去重，避免重复恢复依靠订单状态条件更新和事务。
+保留订单和秒杀购买记录，取消后仍按当前限购规则禁止再次秒杀同一商品。
+成功返回 `ApiResponse<Void>`；已关闭订单重复请求也返回成功，不再次恢复库存。
+订单不存在或属于他人返回404；已支付等非待支付状态返回400和 `ORDER_CANNOT_CANCEL`。
+关闭订单或恢复库存更新行数不为1时抛出数据库异常，记录日志并返回500。
+
+### GET /order/list?page=1&size=10
+
+复用 `order_info` 表和 `OrderInfo` 实体，无需新增表。
+
+| 类型/方法 | 职责 |
+| --- | --- |
+| `OrderListDto` | GET查询参数：page默认1且至少1，size默认10且范围1～50 |
+| `OrderListVo` | 一条订单概要：订单ID、商品ID、名称、数量、成交单价、状态、创建时间 |
+| `PageResult<OrderListVo>` | records当前页记录、total总条数、page页码、size每页条数 |
+| `OrderMapper.countOrdersByUserId(userId)` | 统计本人所有状态的订单数量，返回long |
+| `OrderMapper.selectOrderPage(userId, offset, size)` | 查询本人当前页订单，返回List<OrderInfo> |
+
+两个查询都必须使用拦截器提供的用户ID，DTO不包含用户ID。
+排序固定为 `create_time DESC, id DESC`，名称和成交单价始终取订单快照。
+此列表是概要，不关联商品或活动表，完整商品图片及支付时间通过详情接口查询。
+
+Controller 接入时使用 `@Valid @ModelAttribute OrderListDto dto`，
+Service 计算 `long offset = (dto.getPage() - 1L) * dto.getSize()`，
+避免先按int相乘产生溢出。Mapper的offset从0开始，不能直接传页码。
+查询结果由Service转换成 `OrderListVo`，再用
+`new PageResult<>(records, total, dto.getPage(), dto.getSize())` 组装分页响应，
+Controller 返回 `ApiResponse<PageResult<OrderListVo>>`。
+参数绑定及Bean Validation失败由订单异常处理器返回400和PARAM_ERROR。
+
+没有订单时正常成功返回 `total=0, records=[]`；超出最后一页时保留实际total并返回空records，
+这两种情况都不是“订单不存在”。列表包括待支付、已支付和已关闭订单。
+列表接口的 Service 和 Controller 已接入：使用当前登录用户查询总数及当前页，
+将实体转换成列表VO后，返回 `ApiResponse<PageResult<OrderListVo>>`。

@@ -4,6 +4,59 @@
 
 <mapper namespace="com.flashbuy.mapper.OrderMapper">
 
+    <resultMap id="OrderInfoResultMap" type="com.flashbuy.entity.OrderInfo">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="goods_id" property="goodsId"/>
+        <result column="goods_name" property="goodsName"/>
+        <result column="goods_count" property="goodsCount"/>
+        <result column="goods_price" property="goodsPrice"/>
+        <result column="status" property="status"/>
+        <result column="create_time" property="createTime"/>
+        <result column="pay_time" property="payTime"/>
+    </resultMap>
+
+    <select id="selectOrderByIdAndUserId" resultMap="OrderInfoResultMap">
+        SELECT id, user_id, goods_id, goods_name, goods_count, goods_price,
+               status, create_time, pay_time
+        FROM order_info
+        WHERE id = #{orderId}
+          AND user_id = #{userId}
+    </select>
+
+    <select id="selectOrderForUpdate" resultMap="OrderInfoResultMap">
+        SELECT id, user_id, goods_id, goods_name, goods_count, goods_price,
+               status, create_time, pay_time
+        FROM order_info
+        WHERE id = #{orderId}
+          AND user_id = #{userId}
+        FOR UPDATE
+    </select>
+
+    <!-- 状态与 OrderStatus 一致：0待支付，2已关闭。 -->
+    <update id="closeUnpaidOrder">
+        UPDATE order_info
+        SET status = 2
+        WHERE id = #{orderId}
+          AND user_id = #{userId}
+          AND status = 0
+    </update>
+
+    <select id="countOrdersByUserId" resultType="long">
+        SELECT COUNT(*)
+        FROM order_info
+        WHERE user_id = #{userId}
+    </select>
+
+    <select id="selectOrderPage" resultMap="OrderInfoResultMap">
+        SELECT id, user_id, goods_id, goods_name, goods_count, goods_price,
+               status, create_time, pay_time
+        FROM order_info
+        WHERE user_id = #{userId}
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
     <insert id="insertOrder" parameterType="com.flashbuy.entity.OrderInfo"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO order_info

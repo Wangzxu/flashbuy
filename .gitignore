@@ -13,3 +13,5 @@ out/
 *.jar
 *.war
 .env.*
+__pycache__/
+*.py[cod]

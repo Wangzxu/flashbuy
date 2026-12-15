@@ -55,6 +55,7 @@ public enum ResultStatusOrder {
      * 订单模块
      */
     ORDER_NOT_EXIST(60001, "订单不存在"),
+    ORDER_CANNOT_CANCEL(60002, "订单无法取消"),
 
     /**
      * 秒杀模块

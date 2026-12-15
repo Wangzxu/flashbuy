@@ -2,13 +2,15 @@
 
 一个用于亲手学习 Java 后端的秒杀项目。前端复用原项目，后端从基础架构开始逐步实现。
 
-目前已接入 MySQL、MyBatis 和 Redis，包含商品列表、商品详情、用户登录、当前用户查询、退出登录与同步秒杀下单。登录采用 Redis 共享 token 与 HttpOnly Cookie；下单通过条件扣库存、本地事务和唯一约束保证失败回滚与限购。订单详情、前端购买联调、Redis 库存预扣和消息队列按学习计划继续实现。
+目前已接入 MySQL、MyBatis 和 Redis，包含商品列表、商品详情、用户登录、当前用户查询、退出登录、同步秒杀下单、本人订单详情、取消订单和订单分页列表。登录采用 Redis 共享 token 与 HttpOnly Cookie；下单通过条件扣库存、本地事务和唯一约束保证失败回滚与限购，取消订单通过锁定查询和条件更新保证库存只恢复一次。前端购买联调、Redis 库存预扣和消息队列按学习计划继续实现。
 
 登录 DTO、用户实体、用户 VO 与账号状态的使用说明见 [backend/LOGIN.md](backend/LOGIN.md)。
 
 Redis 工具类和登录 token 的使用示例见 [backend/REDIS.md](backend/REDIS.md)。
 
 同步秒杀的表结构、Mapper、异常处理与接口约定见 [backend/ORDER.md](backend/ORDER.md)。
+
+本机压测脚本、隔离测试数据和资源保护说明见 [backend/loadtest/README.md](backend/loadtest/README.md)，实测报告保存在 `backend/loadtest/reports/`。
 
 ## 代码来源
 
@@ -109,6 +111,8 @@ java -jar target/flashbuy-backend-0.0.1-SNAPSHOT.jar
 | `GET /miaosha/path` | 获取秒杀路径 |
 | `POST /miaosha/{path}/do_miaosha` | 提交秒杀 |
 | `GET /miaosha/result` | 查询秒杀结果 |
-| `GET /order/detail/{orderId}` | 下一步实现，查询当前用户自己的订单详情 |
+| `GET /order/detail/{orderId}` | 已实现，仅查询当前用户自己的订单详情，名称与成交价取订单快照 |
+| `POST /order/cancel/{orderId}` | 已实现，取消本人待支付订单并恢复库存，重复取消幂等成功 |
+| `GET /order/list?page=1&size=10` | 已实现，分页查询本人所有状态的订单，每页最多50条 |
 
 接口参数与响应结构以原页面对应 AJAX 代码为对照；原页面对错误信息存在 `message`、`msg` 的不同用法，联调时再统一。

@@ -1,7 +1,7 @@
 package com.flashbuy.common;
 
 /**
- * 订单状态；当前下单阶段仅使用待支付，支付和关闭流程后续实现。
+ * 订单状态；已实现下单待支付和取消关闭，支付流程后续实现。
  *
  * @author Wangzxu
  */
