@@ -8,6 +8,8 @@
 
 Redis 工具类和登录 token 的使用示例见 [backend/REDIS.md](backend/REDIS.md)。
 
+Redis 库存预热、Lua 预扣组件和真实 Redis 测试说明见 [backend/SECKILL-REDIS.md](backend/SECKILL-REDIS.md)。组件已独立验证，数据库提交确认、失败释放和 HTTP 主流程接入按后续步骤实现。
+
 同步秒杀的表结构、Mapper、异常处理与接口约定见 [backend/ORDER.md](backend/ORDER.md)。
 
 本机压测脚本、隔离测试数据和资源保护说明见 [backend/loadtest/README.md](backend/loadtest/README.md)，实测报告保存在 `backend/loadtest/reports/`。

@@ -25,6 +25,11 @@
           AND goods_id = #{goodsId}
         FOR UPDATE
     </select>
+    <select id="selectMiaoshaOrderByGoodsId" resultType="com.flashbuy.entity.MiaoshaOrder">
+        SELECT id, user_id, goods_id, order_id
+        FROM miaosha_order
+        WHERE goods_id = #{goodsId}
+    </select>
 
     <insert id="insertMiaoshaOrder" parameterType="com.flashbuy.entity.MiaoshaOrder"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">

@@ -4,6 +4,8 @@ import com.flashbuy.entity.MiaoshaOrder;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 /**
  * 秒杀购买记录持久化。
  *
@@ -22,4 +24,6 @@ public interface MiaoshaOrderMapper {
 
     /** 返回插入行数，生成的主键回填到 order.id；唯一约束冲突向上抛出。 */
     int insertMiaoshaOrder(MiaoshaOrder order);
+
+    List<MiaoshaOrder> selectMiaoshaOrderByGoodsId(Long goodsId);
 }
