@@ -3,6 +3,7 @@ package com.flashbuy.controller;
 import com.flashbuy.common.ApiResponse;
 import com.flashbuy.dto.SeckillDto;
 import com.flashbuy.service.MiaoshaService;
+import com.flashbuy.service.SeckillOrderService;
 import com.flashbuy.vo.SeckillOrderVo;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,13 +24,13 @@ import javax.validation.Valid;
 @RequestMapping("/miaosha")
 public class MiaoshaController {
     @Autowired
-    private MiaoshaService miaoshaService;
+    private SeckillOrderService seckillOrderServiceq;
 
     @PostMapping("/do_miaosha")
     public ApiResponse<SeckillOrderVo> doMiaosha(
             @RequestAttribute("loginUserId") Long userId,
             @Valid @RequestBody SeckillDto dto) {
-        SeckillOrderVo result = miaoshaService.seckill(userId, dto.getGoodsId());
+        SeckillOrderVo result = seckillOrderServiceq.createOrder(userId, dto.getGoodsId());
         return ApiResponse.success(result);
     }
 

@@ -14,7 +14,7 @@ public interface OrderService {
     OrderDetailVo getOrderDetail(Long orderId, Long userId);
 
     /**
-     * 删除自己的对应订单
+     * 取消自己的待支付订单；提交后同步Redis库存，失败保留持久任务重试。
      */
     void deleteOrder(Long orderId, Long userId);
 

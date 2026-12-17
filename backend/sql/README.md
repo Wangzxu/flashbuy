@@ -33,6 +33,39 @@ SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/order.sql;
 `order_info.id`，`(user_id, goods_id)` 唯一约束防止同一用户重复购买同一秒杀商品。
 订单通过下单接口生成，接口及事务说明见 [../ORDER.md](../ORDER.md)。
 
+`order_info.request_id` 关联Redis预扣请求，类型为允许空值的`CHAR(32)`，有唯一索引
+`uk_order_info_request_id`。历史订单和尚未接入预扣的下单流程可以继续写入`NULL`；
+接入后由Service生成32位小写十六进制UUID并设置到`OrderInfo.requestId`。
+`OrderMapper.selectOrderByRequestId(requestId)`供后端核对订单，返回`OrderInfo`或`null`。
+查询不到订单不代表事务已回滚，不能仅凭这个结果释放Redis库存。
+
+已有订单表需执行增量迁移；仅重新执行`order.sql`不会更新已有表：
+
+```sql
+SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/migrations/002_add_order_request_id.sql;
+```
+
+该迁移可重复执行，保留历史订单和已有请求ID。
+
+取消库存同步需要`order_cancel_stock_task`表，与关闭订单、恢复MySQL库存在同一事务创建任务。
+新库执行`order.sql`即可；已有库执行：
+
+```sql
+SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/migrations/003_add_order_cancel_stock_task.sql;
+```
+
+任务状态为0待同步、1完成、2数据冲突待人工核对。定时任务每5秒扫描到期记录，
+失败按5秒到300秒退避；同一订单通过行锁和Redis恢复标记去重。
+
+下单CONFIRM/RELEASE持久重试使用`seckill_stock_sync_task`表，requestId为主键，
+状态同样为0待处理、1完成、2冲突待核对。CONFIRM任务与订单同事务提交；
+RELEASE任务只在原事务确定回滚之后另行提交，orderId为空。
+已有库执行以下迁移；新库已包含在`order.sql`中：
+
+```sql
+SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/migrations/004_add_seckill_stock_sync_task.sql;
+```
+
 ## 登录测试账号
 
 | 手机号 | 测试密码 | 昵称 |

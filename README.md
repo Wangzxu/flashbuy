@@ -2,13 +2,13 @@
 
 一个用于亲手学习 Java 后端的秒杀项目。前端复用原项目，后端从基础架构开始逐步实现。
 
-目前已接入 MySQL、MyBatis 和 Redis，包含商品列表、商品详情、用户登录、当前用户查询、退出登录、同步秒杀下单、本人订单详情、取消订单和订单分页列表。登录采用 Redis 共享 token 与 HttpOnly Cookie；下单通过条件扣库存、本地事务和唯一约束保证失败回滚与限购，取消订单通过锁定查询和条件更新保证库存只恢复一次。前端购买联调、Redis 库存预扣和消息队列按学习计划继续实现。
+目前已接入 MySQL、MyBatis 和 Redis，包含商品列表、商品详情、用户登录、当前用户查询、退出登录、同步秒杀下单、本人订单详情、取消订单和订单分页列表。登录采用 Redis 共享 token 与 HttpOnly Cookie；下单已接入Lua预扣、MySQL事务和提交确认。取消订单通过数据库持久任务、提交后的Lua恢复和定时重试同步Redis库存，按订单ID去重并保留限购资格。前端购买联调和消息队列按学习计划继续实现。
 
 登录 DTO、用户实体、用户 VO 与账号状态的使用说明见 [backend/LOGIN.md](backend/LOGIN.md)。
 
 Redis 工具类和登录 token 的使用示例见 [backend/REDIS.md](backend/REDIS.md)。
 
-Redis 库存预热、Lua 预扣组件和真实 Redis 测试说明见 [backend/SECKILL-REDIS.md](backend/SECKILL-REDIS.md)。组件已独立验证，数据库提交确认、失败释放和 HTTP 主流程接入按后续步骤实现。
+Redis 库存预热、Lua 预扣、确认、失败释放和取消库存同步说明见 [backend/SECKILL-REDIS.md](backend/SECKILL-REDIS.md)。确认、明确回滚后的释放、取消库存同步均已接入持久任务与指数退避重试；预扣及事务结果不明的自动核对仍待实现。
 
 同步秒杀的表结构、Mapper、异常处理与接口约定见 [backend/ORDER.md](backend/ORDER.md)。
 

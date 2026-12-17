@@ -15,7 +15,7 @@
 所有金额使用 `BigDecimal` 对应 MySQL `DECIMAL(10, 2)`。
 `OrderDetailVo.goodsImg` 后续从商品表查询，并非历史图片快照。
 订单状态定义在 `OrderStatus`：`UNPAID(0)`、`PAID(1)`、`CLOSED(2)`。
-当前下单创建待支付订单，支付、关闭和取消后能否重购等规则尚未实现。
+当前下单创建待支付订单，取消后关闭并恢复库存，保留秒杀购买记录和限购资格；支付流程尚未实现。
 
 ## 已实现的 Mapper
 
@@ -56,6 +56,9 @@ MySQL 默认的可重复读隔离级别下，普通查询可能仍看到旧快�
 重复购买的查询只用于提前提示，最终由唯一约束兜底。
 唯一约束冲突等创建失败必须使整个事务回滚，避免扣库存后没有订单。
 若要转换数据库异常为业务提示，不要在事务方法中吞掉异常后正常返回。
+下单同时写入CONFIRM同步任务，随订单一起提交，提交完成后由外层立即尝试确认Redis。
+明确回滚后在独立事务中记录RELEASE任务，再尝试释放；失败由定时任务按指数退避重试。
+相关表为`seckill_stock_sync_task`，需执行004迁移；结果不明时不自动释放。
 MyBatis 插入 `order_info` 时需使用 `useGeneratedKeys="true" keyProperty="id"`，
 获得订单 ID 后再写入 `miaosha_order.order_id`。
 
@@ -98,6 +101,18 @@ HTTP 状态约定：未登录或 token 失效为 401；订单不存在或属于�
 成功返回 `ApiResponse<Void>`；已关闭订单重复请求也返回成功，不再次恢复库存。
 订单不存在或属于他人返回404；已支付等非待支付状态返回400和 `ORDER_CANNOT_CANCEL`。
 关闭订单或恢复库存更新行数不为1时抛出数据库异常，记录日志并返回500。
+
+Redis同步由`OrderCancelTransactionService`和`OrderCancelStockSyncService`分两步完成：
+关闭订单、恢复MySQL库存、插入`order_cancel_stock_task`在同一个数据库事务内。
+外层`OrderServiceImpl.deleteOrder`不加事务，等待数据库方法提交并释放连接后尝试同步Redis。
+Redis失败不把已经提交的取消返回成失败；任务持久保留，由定时扫描和重复取消请求重试。
+`seckill-cancel-stock.lua`使用`cancelled:orderId=userId:goodsCount`去重，
+仅恢复库存，不删除用户资格，也不把请求状态改成RELEASED；下单确认尚未完成时也可取消。
+
+任务写入失败会回滚订单关闭和MySQL库存恢复，不执行Redis恢复。
+Redis执行成功但任务完成状态写入失败时，下一次Lua返回ALREADY_APPLIED，不重复加库存。
+任务状态2代表数据冲突，应先核对缓存和订单，不能直接删恢复标记并重试。
+升级前已关闭的旧订单不会自动回填任务；应在暂停并排空下单和取消后受控重建缓存。
 
 ### GET /order/list?page=1&size=10
 

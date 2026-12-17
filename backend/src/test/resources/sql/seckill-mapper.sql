@@ -1,4 +1,6 @@
 -- 仅供隔离的 H2 测试库使用，不连接本地 MySQL。
+DROP TABLE IF EXISTS seckill_stock_sync_task;
+DROP TABLE IF EXISTS order_cancel_stock_task;
 DROP TABLE IF EXISTS miaosha_order;
 DROP TABLE IF EXISTS order_info;
 DROP TABLE IF EXISTS miaosha_goods;
@@ -25,6 +27,7 @@ CREATE TABLE miaosha_goods (
 );
 CREATE TABLE order_info (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    request_id CHAR(32),
     user_id BIGINT NOT NULL REFERENCES miaosha_user(id),
     goods_id BIGINT NOT NULL REFERENCES goods(id),
     goods_name VARCHAR(128) NOT NULL,
@@ -32,7 +35,8 @@ CREATE TABLE order_info (
     goods_price DECIMAL(10, 2) NOT NULL,
     status INT NOT NULL DEFAULT 0,
     create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    pay_time TIMESTAMP
+    pay_time TIMESTAMP,
+    CONSTRAINT uk_order_info_request_id UNIQUE (request_id)
 );
 CREATE TABLE miaosha_order (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -41,6 +45,29 @@ CREATE TABLE miaosha_order (
     order_id BIGINT NOT NULL REFERENCES order_info(id),
     CONSTRAINT uk_user_goods UNIQUE (user_id, goods_id),
     CONSTRAINT uk_order_id UNIQUE (order_id)
+);
+
+CREATE TABLE order_cancel_stock_task (
+    order_id BIGINT PRIMARY KEY REFERENCES order_info(id),
+    user_id BIGINT NOT NULL,
+    goods_id BIGINT NOT NULL,
+    goods_count INT NOT NULL,
+    status INT NOT NULL DEFAULT 0,
+    attempts INT NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP NOT NULL,
+    last_error VARCHAR(255)
+);
+
+CREATE TABLE seckill_stock_sync_task (
+    request_id CHAR(32) PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    goods_id BIGINT NOT NULL,
+    action VARCHAR(16) NOT NULL,
+    order_id BIGINT UNIQUE REFERENCES order_info(id),
+    status INT NOT NULL DEFAULT 0,
+    attempts INT NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP NOT NULL,
+    last_error VARCHAR(255)
 );
 
 INSERT INTO miaosha_user (id) VALUES (1), (2);

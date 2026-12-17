@@ -1,7 +1,7 @@
 # 第一版秒杀压测
 
 `run.py` 在本机启动临时应用和不落盘的 Redis，通过真实 HTTP 登录获得 Cookie，
-随后对 MySQL 执行同步下单压测。每次创建新的 `flashbuy_loadtest_年月日_时分秒` 测试库，
+随后对Redis预扣、MySQL同步下单、Redis确认链路压测。每次创建新的 `flashbuy_loadtest_年月日_时分秒` 测试库，
 从项目 SQL 提取真实表结构，不清空原业务库或已有数据库。
 
 需要 Python 3.9+、MySQL 命令行、JDK 8、Redis 可执行文件以及已构建的后端 JAR。
@@ -18,6 +18,10 @@ Remove-Item Env:MYSQL_PWD
 
 正式压测前，200 个隔离测试用户通过登录接口取得会话，并完成一轮预热。
 登录、建数据、预热、数据库核对和订单详情抽查不计入各轮请求耗时。
+每轮新建商品后，脚本从数据库时间和库存建立隔离Redis夹具，采用相同的初始化认领Lua，
+没有历史订单且未开始发流才发布ready；这属于测试准备，不代替Java预热Service的集成测试。
+现已检查MySQL/Redis库存相等、无遗留PENDING以及确认请求数和订单数一致，
+并为取消同步任务创建表。原2026-12-14报告仍是没有Redis预扣的历史版本，不修改其结果。
 
 默认负载：
 
@@ -56,3 +60,48 @@ Remove-Item Env:MYSQL_PWD
 这些是本机压测保护和加压规则，不是接口产品SLA。
 
 报告名以 `-sustained.md` 结尾；JSON包含逐秒完成数、资源采样和数据库核对结果。
+
+## 取消库存与重启验证
+
+使用相同的工具路径参数与MYSQL_PWD环境变量运行`python backend/loadtest/cancel.py`。
+脚本创建新测试库和临时Redis，验证20并发取消、20并发混合下单取消、限购保留、
+缓存未就绪时取消任务落库，以及真实停止/重启本脚本应用后的定时恢复。
+它不输出TPS，不使用原业务库；摘要为`reports/*-cancel.md`，原始数据为
+`target/loadtest/<run_id>/cancel-results.json`。临时进程结束后关闭，测试库保留。
+
+本次实现、实测结果和目前未完成的故障场景，见
+[取消库存同步与历史压测对照](reports/20261217-cancel-stock-comparison.md)。
+
+## 少库存与重复提交的大批次对照
+
+`contention.py`对比接入Redis预扣前的历史版本和当前版本，两者均保留Redis登录鉴权。
+历史版本从提交`9086dd9`单独导出、构建到`target/contention-baseline-9086dd9/`，不切换工作区或覆盖当前JAR。
+在本机已准备好两个JAR后运行：
+
+```powershell
+$env:MYSQL_PWD = '填写自己的本地数据库密码'
+python backend/loadtest/contention.py --baseline-jar backend/target/contention-baseline-9086dd9/source/backend/target/flashbuy-backend-0.0.1-SNAPSHOT.jar --concurrency 50,100,200 --requests 10000 --rounds 2
+Remove-Item Env:MYSQL_PWD
+```
+
+每版每轮独立建库并启动临时Redis，先执行有效下单和拒绝路径预热。
+正式负载包含1万个不同用户抢5件、同一个用户提交1万次，每档库存和商品全新。
+两轮顺序交叉为MySQL→Redis、Redis→MySQL；并发50/100/200，总计计划24万正式请求。
+通过psutil按0.2秒采样可用内存和CPU，沿用1.5GB内存、95%CPU持续占用、1%系统错误率的保护线。
+未通过验收或单档P99达到1秒时不再提高该版本并发。异常、停止原因和未完成场景仍写入报告。
+
+报告区分请求QPS、成功订单TPS和拒绝请求延迟；按performance_schema中本轮独立schema统计SELECT/UPDATE/INSERT及扫描行数。
+资源、MySQL全局行锁计数和逐请求CSV保存在`target/loadtest/`；摘要为`reports/*-contention.md`。
+这是有限请求的闭环对照，QPS主要来自业务拒绝，不代表有效订单写入能力或生产环境最大容量。
+
+本机24万请求的实际结果见[大批次少库存与重复提交对照](reports/20261217_190610-contention.md)。
+
+## 下单库存任务恢复验证
+
+使用同样的MYSQL_PWD环境变量执行`python backend/loadtest/stock_retry.py`。
+脚本在全新隔离库中构造已确定提交/回滚的两类任务，模拟缓存未就绪，
+真实重启应用后检查定时任务恢复及重复回放幂等。它不测试吞吐或自动超时释放。
+报告为`reports/*-stock-retry.md`，临时进程结束后关闭。
+
+前述12月17日18～19时的性能报告对应各自记录的JAR哈希，早于confirm/release持久任务接入；
+本次新增数据库任务写入后尚未重新测量吞吐，不能将历史QPS直接当作最新代码的实测值。

@@ -27,4 +27,14 @@ mybatis:
     
 
 
+flashbuy:
+  seckill-stock-sync:
+    enabled: true
+    interval-ms: 5000
+    initial-delay-ms: 10000
+  cancel-stock-sync:
+    enabled: true
+    interval-ms: 5000
+    initial-delay-ms: 10000
+
 # 本机密码从 application-local.yml 加载，也可通过 MYSQL_PASSWORD 环境变量设置。

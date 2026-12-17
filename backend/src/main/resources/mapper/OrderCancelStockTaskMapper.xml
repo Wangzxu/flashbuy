@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flashbuy.mapper.OrderCancelStockTaskMapper">
+    <insert id="insertTask">
+        INSERT INTO order_cancel_stock_task
+            (order_id, user_id, goods_id, goods_count, status, attempts, next_attempt_at)
+        VALUES (#{orderId}, #{userId}, #{goodsId}, #{goodsCount}, 0, 0, #{nextAttemptAt})
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.flashbuy.entity.OrderCancelStockTask">
+        SELECT order_id, user_id, goods_id, goods_count, status, attempts, next_attempt_at, last_error
+        FROM order_cancel_stock_task WHERE order_id = #{orderId} FOR UPDATE
+    </select>
+
+    <select id="selectDueOrderIds" resultType="long">
+        SELECT order_id FROM order_cancel_stock_task
+        WHERE status = 0 AND next_attempt_at &lt;= #{now}
+        ORDER BY next_attempt_at, order_id LIMIT #{limit}
+    </select>
+
+    <update id="markDone">
+        UPDATE order_cancel_stock_task SET status = 1, attempts = attempts + 1, last_error = NULL
+        WHERE order_id = #{orderId} AND status = 0
+    </update>
+
+    <update id="recordFailure">
+        UPDATE order_cancel_stock_task
+        SET status = #{status}, attempts = attempts + 1,
+            next_attempt_at = #{nextAttemptAt}, last_error = #{lastError}
+        WHERE order_id = #{orderId} AND status = 0
+    </update>
+</mapper>

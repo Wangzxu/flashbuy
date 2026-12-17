@@ -86,7 +86,8 @@ class Runner:
                       "COLLATE utf8mb4_unicode_ci;", "USE `" + self.database + "`; "]
         for filename, tables in [("init.sql", ["goods", "miaosha_goods"]),
                                  ("login.sql", ["miaosha_user"]),
-                                 ("order.sql", ["order_info", "miaosha_order"])]:
+                                 ("order.sql", ["order_info", "miaosha_order", "order_cancel_stock_task",
+                                                "seckill_stock_sync_task"])]:
             source = (BACKEND / "sql" / filename).read_text(encoding="utf-8")
             for table in tables:
                 match = re.search(r"CREATE TABLE IF NOT EXISTS `" + table + r"`\s*\([\s\S]*?;", source)
@@ -186,6 +187,57 @@ class Runner:
                    "INSERT INTO miaosha_goods (goods_id,miaosha_price,stock_count,start_date,end_date) "
                    "VALUES (%d,19.90,%d,DATE_SUB(NOW(),INTERVAL 1 HOUR),DATE_ADD(NOW(),INTERVAL 1 DAY));"
                    % (goods_id, goods_id, goods_id, stock), database=True)
+        # 仅准备本轮新建商品的Redis夹具，尚无订单；不修改业务缓存，也不计入测量。
+        snapshot = self.mysql("SET time_zone = '+08:00'; SELECT stock_count, "
+                              "CAST(UNIX_TIMESTAMP(start_date)*1000 AS UNSIGNED), "
+                              "CAST(UNIX_TIMESTAMP(end_date)*1000 AS UNSIGNED) "
+                              "FROM miaosha_goods WHERE goods_id = %d;" % goods_id, database=True)
+        remaining, start_at, end_at = snapshot.split("\t")
+        prefix = "flashbuy:seckill:{%d}:" % goods_id
+        keys = [prefix + suffix for suffix in ("stock", "activity", "reservations")]
+        claim = (BACKEND / "src/main/resources/lua/seckill-warmup-claim.lua").read_text(encoding="utf-8")
+        if self.redis_commands(["EVAL", claim, "3"] + keys)[0] != 1:
+            raise RuntimeError("本轮商品Redis已存在，禁止覆盖")
+        self.redis_commands(["SET", keys[0], remaining],
+                            ["HMSET", keys[1], "startAt", start_at, "endAt", end_at],
+                            ["HSET", keys[2], "_init", "1"],
+                            ["HSET", keys[1], "ready", "1"])
+
+    def redis_commands(self, *commands):
+        """仅连接本脚本启动的隔离Redis，逐条确认成功后再发送下一条命令。"""
+        def read_reply(stream):
+            line = stream.readline()
+            if not line or not line.endswith(b"\r\n"):
+                raise RuntimeError("测试Redis响应不完整")
+            kind, value = line[:1], line[1:-2]
+            if kind == b"-":
+                raise RuntimeError("测试Redis操作失败：" + value.decode("utf-8"))
+            if kind == b"+":
+                return value.decode("utf-8")
+            if kind == b":":
+                return int(value)
+            if kind == b"$":
+                length = int(value)
+                if length == -1:
+                    return None
+                payload = stream.read(length)
+                if len(payload) != length or stream.read(2) != b"\r\n":
+                    raise RuntimeError("测试Redis字符串响应不完整")
+                return payload.decode("utf-8")
+            if kind == b"*":
+                return [read_reply(stream) for _ in range(int(value))]
+            raise RuntimeError("未知的测试Redis响应类型")
+
+        results = []
+        with socket.create_connection(("127.0.0.1", self.redis_port), timeout=5) as client:
+            with client.makefile("rb") as stream:
+                for command in commands:
+                    pieces = [str(piece).encode("utf-8") for piece in command]
+                    encoded = b"*%d\r\n" % len(pieces) + b"".join(
+                        b"$%d\r\n" % len(piece) + piece + b"\r\n" for piece in pieces)
+                    client.sendall(encoded)
+                    results.append(read_reply(stream))
+        return results
 
     def database_check(self, goods_id, initial_stock, expected_orders):
         sql = """
@@ -203,10 +255,19 @@ SELECT COUNT(*) FROM order_info WHERE goods_id = {g}
 """.format(g=goods_id)
         values = list(map(int, self.mysql(sql, database=True).splitlines()))
         stock, orders, purchases, duplicates, orphans, mismatches, invalid_snapshots = values
-        return {"remaining_stock": stock, "orders": orders, "purchases": purchases,
+        prefix = "flashbuy:seckill:{%d}:" % goods_id
+        redis_stock, reservation_values = self.redis_commands(
+            ["GET", prefix + "stock"], ["HGETALL", prefix + "reservations"])
+        reservations = dict(zip(reservation_values[::2], reservation_values[1::2]))
+        pending = sum(value == "PENDING" for key, value in reservations.items() if key.startswith("state:"))
+        confirmed = sum(value == "CONFIRMED" for key, value in reservations.items() if key.startswith("state:"))
+        return {"remaining_stock": stock, "redis_stock": int(redis_stock),
+                "pending_reservations": pending, "confirmed_reservations": confirmed,
+                "orders": orders, "purchases": purchases,
                 "duplicate_user_groups": duplicates, "orphan_orders": orphans,
                 "mismatched_links": mismatches, "invalid_snapshots": invalid_snapshots,
-                "passed": stock == initial_stock - expected_orders and orders == expected_orders
+                "passed": stock == int(redis_stock) and pending == 0 and confirmed == expected_orders
+                and stock == initial_stock - expected_orders and orders == expected_orders
                 and purchases == expected_orders and duplicates == orphans == mismatches == invalid_snapshots == 0}
 
     def load(self, name, goods_id, users, concurrency, stock, expected_orders, measured=True,
@@ -360,12 +421,12 @@ SELECT COUNT(*) FROM order_info WHERE goods_id = {g}
                 writer.writerows(self.rows)
         reports = BACKEND / "loadtest" / "reports"
         reports.mkdir(exist_ok=True)
-        lines = ["# 第一版压测结果 " + self.run_id, "", "- 测试库：`" + self.database + "`，保留供核对。",
-            "- 实际链路：HTTP → Redis Cookie 鉴权 → Service 事务 → MySQL。",
+        lines = ["# Redis预扣同步下单压测 " + self.run_id, "", "- 测试库：`" + self.database + "`，保留供核对。",
+            "- 实际链路：HTTP → Redis Cookie 鉴权 → Lua预扣 → MySQL事务 → Redis确认。",
             "- 环境：" + metadata["os"] + "；逻辑 CPU：" + str(metadata["logical_cpus"]) + "。",
             "- MySQL：`" + self.mysql_environment + "`（版本 / 隔离级别 / 锁等待超时）。",
             "- Java 堆：`-Xms256m -Xmx512m`；应用、Redis、MySQL 和发压端位于同一台机器。",
-            "- 受测代码基于 `" + metadata["git_head"][:7] + "`，包含工作区未提交的订单详情改动；JAR SHA256：`"
+            "- 受测代码基于 `" + metadata["git_head"][:7] + "`，包含工作区未提交的改动；JAR SHA256：`"
                 + metadata["jar_sha256"] + "`。",
             "- 登录和预热不计入测量；数据库核对和详情抽查也不计入各轮请求耗时。",
             "- 请求超时 10 秒；每个工作线程复用 HTTP 连接，无客户端重试，无思考时间。",
@@ -378,7 +439,7 @@ SELECT COUNT(*) FROM order_info WHERE goods_id = {g}
                 "{successful_order_tps} | {p95_ms} | {p99_ms} | {system_errors} | {check} |".format(
                     **case, check="通过" if case["database"]["passed"] else "失败"))
         lines.extend(["", "## 正确性和响应分类", "",
-            "每轮检查库存 = 初始库存 - 预期成功数、两张订单表的记录数、重复购买分组、孤立订单、关联一致性、数量/单价/状态，以及一笔订单的详情查询。",
+            "每轮检查MySQL与Redis库存一致、库存 = 初始库存 - 预期成功数、无PENDING预占、确认数与订单数一致，以及两张订单表、重复购买、孤立订单、关联、订单快照和详情查询。",
             "系统错误为超时/传输错误或 HTTP 5xx；业务拒绝为 HTTP 400 的 40008（售罄）、40009（重复购买）。",
             "下表列出每轮实际业务码计数；任何其他响应也计入验收失败。", ""])
         for case in self.cases:
@@ -393,7 +454,7 @@ SELECT COUNT(*) FROM order_info WHERE goods_id = {g}
             "本轮验收：**" + ("通过" if metadata["passed"] else "未通过") + "**。",
             "这是有限请求的本机突发/短批次基线，不是持续容量、最大 QPS、生产环境性能或长时间稳定性结论。",
             "并发 5/10/20 的写入基线各使用全新的商品和足量库存，每个用户仅提交一次，用于观察真实成功下单开销。",
-            "没有使用 Redis 预扣库存或 MQ；未在本轮做故障注入、长时间运行或大量连接测试。",
+            "使用Redis预扣和确认，未使用MQ；本轮没有取消订单、故障注入、长时间运行或大量连接测试。",
             "临时应用和 Redis 在脚本退出时关闭，原业务库不参与测试；测试库保留，不自动删除。", "",
             "原始结果：[results.json](../../target/loadtest/" + self.run_id + "/results.json)，"
             "[requests.csv](../../target/loadtest/" + self.run_id + "/requests.csv)。"])

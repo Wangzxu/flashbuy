@@ -25,8 +25,15 @@ public class SeckillExceptionHandler {
 
     @ExceptionHandler(SeckillException.class)
     public ResponseEntity<ApiResponse<Void>> handle(SeckillException exception) {
-        return ResponseEntity.badRequest()
-                .body(ApiResponse.fail(exception.getStatus()));
+        ResultStatusOrder result = exception.getStatus();
+        HttpStatus httpStatus = HttpStatus.BAD_REQUEST;
+        if (result == ResultStatusOrder.SERVICE_UNAVAILABLE) {
+            httpStatus = HttpStatus.SERVICE_UNAVAILABLE;
+        } else if (result == ResultStatusOrder.SYSTEM_ERROR) {
+            httpStatus = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        return ResponseEntity.status(httpStatus)
+                .body(ApiResponse.fail(result));
     }
 
     @ExceptionHandler({BindException.class, HttpMessageNotReadableException.class})

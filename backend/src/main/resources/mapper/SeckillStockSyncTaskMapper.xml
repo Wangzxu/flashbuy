@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flashbuy.mapper.SeckillStockSyncTaskMapper">
+    <insert id="insertConfirmTask">
+        INSERT INTO seckill_stock_sync_task
+            (request_id, user_id, goods_id, action, order_id, status, attempts, next_attempt_at)
+        VALUES (#{requestId}, #{userId}, #{goodsId}, 'CONFIRM', #{orderId}, 0, 0, #{nextAttemptAt})
+    </insert>
+
+    <insert id="insertReleaseTaskIfAbsent">
+        INSERT INTO seckill_stock_sync_task
+            (request_id, user_id, goods_id, action, order_id, status, attempts, next_attempt_at)
+        VALUES (#{requestId}, #{userId}, #{goodsId}, 'RELEASE', NULL, 0, 0, #{nextAttemptAt})
+        ON DUPLICATE KEY UPDATE request_id = request_id
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.flashbuy.entity.SeckillStockSyncTask">
+        SELECT request_id, user_id, goods_id, action, order_id, status, attempts, next_attempt_at, last_error
+        FROM seckill_stock_sync_task WHERE request_id = #{requestId} FOR UPDATE
+    </select>
+
+    <select id="selectDueRequestIds" resultType="string">
+        SELECT request_id FROM seckill_stock_sync_task
+        WHERE status = 0 AND next_attempt_at &lt;= #{now}
+        ORDER BY next_attempt_at, request_id LIMIT #{limit}
+    </select>
+
+    <update id="markDone">
+        UPDATE seckill_stock_sync_task SET status = 1, attempts = attempts + 1, last_error = NULL
+        WHERE request_id = #{requestId} AND status = 0
+    </update>
+
+    <update id="recordFailure">
+        UPDATE seckill_stock_sync_task
+        SET status = #{status}, attempts = attempts + 1,
+            next_attempt_at = #{nextAttemptAt}, last_error = #{lastError}
+        WHERE request_id = #{requestId} AND status = 0
+    </update>
+</mapper>

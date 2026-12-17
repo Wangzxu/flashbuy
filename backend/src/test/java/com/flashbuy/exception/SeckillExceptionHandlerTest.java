@@ -2,7 +2,7 @@ package com.flashbuy.exception;
 
 import com.flashbuy.common.ResultStatusOrder;
 import com.flashbuy.controller.MiaoshaController;
-import com.flashbuy.service.MiaoshaService;
+import com.flashbuy.service.SeckillOrderService;
 import com.flashbuy.vo.SeckillOrderVo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,13 +25,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SeckillExceptionHandlerTest {
 
     private MockMvc mvc;
-    private MiaoshaService service;
+    private SeckillOrderService service;
 
     @BeforeEach
     void setUp() {
-        service = mock(MiaoshaService.class);
+        service = mock(SeckillOrderService.class);
         MiaoshaController controller = new MiaoshaController();
-        ReflectionTestUtils.setField(controller, "miaoshaService", service);
+        ReflectionTestUtils.setField(controller, "seckillOrderServiceq", service);
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new SeckillExceptionHandler())
                 .build();
@@ -43,13 +43,28 @@ class SeckillExceptionHandlerTest {
             "STOCK_NOT_ENOUGH", "REPEAT_SECKILL", "MIAOSHA_FAIL"
     })
     void businessFailureReturnsItsOwnCodeAndMessage(ResultStatusOrder error) throws Exception {
-        when(service.seckill(1L, 1L)).thenThrow(new SeckillException(error,
+        when(service.createOrder(1L, 1L)).thenThrow(new SeckillException(error,
                 new IllegalStateException("internal failure details")));
         mvc.perform(post("/miaosha/do_miaosha").requestAttr("loginUserId", 1L)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"goodsId\":1}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(error.getCode()))
                 .andExpect(jsonPath("$.message").value(error.getMessage()))
+                .andExpect(jsonPath("$.data").isEmpty())
+                .andExpect(jsonPath("$.cause").doesNotExist())
+                .andExpect(jsonPath("$.stackTrace").doesNotExist());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ResultStatusOrder.class, names = {"SERVICE_UNAVAILABLE", "SYSTEM_ERROR"})
+    void infrastructureFailureReturnsAppropriateServerStatus(ResultStatusOrder error) throws Exception {
+        when(service.createOrder(1L, 1L)).thenThrow(new SeckillException(error,
+                new IllegalStateException("internal infrastructure details")));
+
+        mvc.perform(post("/miaosha/do_miaosha").requestAttr("loginUserId", 1L)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"goodsId\":1}"))
+                .andExpect(status().is(error == ResultStatusOrder.SERVICE_UNAVAILABLE ? 503 : 500))
+                .andExpect(jsonPath("$.code").value(error.getCode()))
                 .andExpect(jsonPath("$.data").isEmpty())
                 .andExpect(jsonPath("$.cause").doesNotExist())
                 .andExpect(jsonPath("$.stackTrace").doesNotExist());
@@ -74,7 +89,7 @@ class SeckillExceptionHandlerTest {
 
     @Test
     void databaseFailureReturnsServerErrorWithoutInternalDetails() throws Exception {
-        when(service.seckill(1L, 1L)).thenThrow(
+        when(service.createOrder(1L, 1L)).thenThrow(
                 new DataAccessResourceFailureException("internal connection details"));
 
         mvc.perform(post("/miaosha/do_miaosha").requestAttr("loginUserId", 1L)
@@ -101,7 +116,7 @@ class SeckillExceptionHandlerTest {
     void validRequestUsesAuthenticatedUserIdAndReturnsOrderId() throws Exception {
         SeckillOrderVo order = new SeckillOrderVo();
         order.setOrderId(101L);
-        when(service.seckill(1L, 1L)).thenReturn(order);
+        when(service.createOrder(1L, 1L)).thenReturn(order);
 
         mvc.perform(post("/miaosha/do_miaosha").requestAttr("loginUserId", 1L)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -109,6 +124,6 @@ class SeckillExceptionHandlerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.orderId").value(101));
-        verify(service).seckill(1L, 1L);
+        verify(service).createOrder(1L, 1L);
     }
 }

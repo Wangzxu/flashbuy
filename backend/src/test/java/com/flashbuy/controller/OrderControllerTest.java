@@ -3,14 +3,18 @@ package com.flashbuy.controller;
 import com.flashbuy.common.LoginConstants;
 import com.flashbuy.common.OrderStatus;
 import com.flashbuy.common.ResultStatusOrder;
+import com.flashbuy.common.SeckillReserveStatus;
+import com.flashbuy.common.SeckillStockMutationStatus;
 import com.flashbuy.entity.OrderInfo;
 import com.flashbuy.mapper.OrderMapper;
 import com.flashbuy.service.LoginTokenService;
+import com.flashbuy.service.SeckillStockService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,7 +39,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** 实际执行 Controller、Service、MyBatis、H2 和登录拦截器，模拟 token 用户映射。 */
+/** 实际执行 Controller、Service、MyBatis、H2 和登录拦截器，模拟token映射和Redis库存组件。 */
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:order-detail;MODE=MySQL;DB_CLOSE_DELAY=-1",
         "spring.datasource.driver-class-name=org.h2.Driver",
@@ -56,11 +60,17 @@ class OrderControllerTest {
     @Autowired private ObjectMapper objectMapper;
     @SpyBean private OrderMapper orderMapper;
     @MockBean private LoginTokenService tokenService;
+    @MockBean private SeckillStockService stockService;
     private Long orderId;
 
     @BeforeEach
     void setUp() {
         reset(orderMapper);
+        when(stockService.reserve(anyLong(), anyLong(), anyString())).thenReturn(SeckillReserveStatus.SUCCESS);
+        when(stockService.confirm(anyLong(), anyLong(), anyString(), anyLong()))
+                .thenReturn(SeckillStockMutationStatus.SUCCESS);
+        when(stockService.restoreCancelledOrderStock(anyLong(), anyLong(), anyLong(), anyInt()))
+                .thenReturn(SeckillStockMutationStatus.SUCCESS);
         when(tokenService.getUserId(any())).thenReturn(null);
         when(tokenService.getUserId(OWNER_TOKEN)).thenReturn(1L);
         when(tokenService.getUserId(OTHER_TOKEN)).thenReturn(2L);
@@ -184,6 +194,12 @@ class OrderControllerTest {
         long placedOrderId = objectMapper.readTree(placed.getResponse().getContentAsByteArray())
                 .path("data").path("orderId").asLong();
 
+        ArgumentCaptor<String> requestId = ArgumentCaptor.forClass(String.class);
+        verify(stockService).reserve(eq(1L), eq(GOODS_ID), requestId.capture());
+        verify(stockService).confirm(1L, GOODS_ID, requestId.getValue(), placedOrderId);
+        org.assertj.core.api.Assertions.assertThat(orderMapper.selectOrderByRequestId(requestId.getValue()).getId())
+                .isEqualTo(placedOrderId);
+
         mvc.perform(get("/order/detail/{id}", placedOrderId).cookie(cookie(OWNER_TOKEN)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.orderId").value(placedOrderId))
@@ -195,5 +211,31 @@ class OrderControllerTest {
 
     private Cookie cookie(String token) {
         return new Cookie(LoginConstants.COOKIE_NAME, token);
+    }
+
+    @Test
+    void cancelIsIdempotentAndStoresCompletedStockTask() throws Exception {
+        for (int retry = 0; retry < 2; retry++) {
+            mvc.perform(post("/order/cancel/{id}", orderId).cookie(cookie(OWNER_TOKEN)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0));
+        }
+        org.assertj.core.api.Assertions.assertThat(orderMapper.selectOrderByIdAndUserId(orderId, 1L).getStatus())
+                .isEqualTo(OrderStatus.CLOSED.getCode());
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+                "SELECT stock_count FROM miaosha_goods WHERE goods_id = ?", Integer.class, GOODS_ID)).isEqualTo(3);
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+                "SELECT status FROM order_cancel_stock_task WHERE order_id = ?", Integer.class, orderId)).isEqualTo(1);
+        verify(stockService, times(1)).restoreCancelledOrderStock(1L, GOODS_ID, orderId, 1);
+    }
+
+    @Test
+    void cancelRejectsOtherUserAndPaidOrderBeforeStockSynchronization() throws Exception {
+        mvc.perform(post("/order/cancel/{id}", orderId).cookie(cookie(OTHER_TOKEN)))
+                .andExpect(status().isNotFound());
+        jdbc.update("UPDATE order_info SET status = 1 WHERE id = ?", orderId);
+        mvc.perform(post("/order/cancel/{id}", orderId).cookie(cookie(OWNER_TOKEN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(ResultStatusOrder.ORDER_CANNOT_CANCEL.getCode()));
+        verify(stockService, never()).restoreCancelledOrderStock(anyLong(), anyLong(), anyLong(), anyInt());
     }
 }

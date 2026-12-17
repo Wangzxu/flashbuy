@@ -2,6 +2,7 @@ package com.flashbuy.service;
 
 import com.flashbuy.common.RedisKeys;
 import com.flashbuy.common.SeckillReserveStatus;
+import com.flashbuy.common.SeckillStockMutationStatus;
 import com.flashbuy.entity.MiaoshaOrder;
 import com.flashbuy.entity.OrderInfo;
 import com.flashbuy.exception.SeckillException;
@@ -34,7 +35,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
 
+import static com.flashbuy.common.SeckillStockMutationStatus.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -228,29 +231,204 @@ class SeckillStockRedisIntegrationTest {
         assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("5");
     }
 
+    @Test
+    void confirmIsIdempotentAndKeepsPurchaseQualification() {
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        assertThat(stock.reserve(1L, GOODS_ID, request)).isEqualTo(SeckillReserveStatus.SUCCESS);
+        // 大于2^53的订单号也必须完整保留，Lua不能转成浮点数比较。
+        long orderId = 9007199254740993L;
+        assertThat(stock.confirm(1L, GOODS_ID, request, orderId)).isEqualTo(SUCCESS);
+        assertThat(stock.confirm(1L, GOODS_ID, request, orderId)).isEqualTo(ALREADY_APPLIED);
+        assertThat(stock.confirm(1L, GOODS_ID, request, orderId - 1)).isEqualTo(STATE_CONFLICT);
+        assertThat(stock.release(1L, GOODS_ID, request)).isEqualTo(STATE_CONFLICT);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+        assertThat(redis.opsForHash().get(keys().get(2), "state:" + request)).isEqualTo("CONFIRMED");
+        assertThat(redis.opsForHash().get(keys().get(2), "order:" + request)).isEqualTo(Long.toString(orderId));
+        assertThat(stock.reserve(1L, GOODS_ID, requestId())).isEqualTo(SeckillReserveStatus.USER_ALREADY_RESERVED);
+    }
+
+    @Test
+    void releasedRequestCannotAffectNewReservationForSameUser() {
+        warmup.warmup(GOODS_ID);
+        String old = requestId();
+        stock.reserve(1L, GOODS_ID, old);
+        assertThat(stock.release(1L, GOODS_ID, old)).isEqualTo(SUCCESS);
+        assertThat(stock.release(1L, GOODS_ID, old)).isEqualTo(ALREADY_APPLIED);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("5");
+        assertThat(redis.opsForHash().hasKey(keys().get(2), "user:1")).isFalse();
+        assertThat(stock.reserve(1L, GOODS_ID, old)).isEqualTo(SeckillReserveStatus.REQUEST_FINISHED);
+        String next = requestId();
+        assertThat(stock.reserve(1L, GOODS_ID, next)).isEqualTo(SeckillReserveStatus.SUCCESS);
+        assertThat(stock.release(1L, GOODS_ID, old)).isEqualTo(ALREADY_APPLIED);
+        assertThat(stock.confirm(1L, GOODS_ID, old, 1L)).isEqualTo(STATE_CONFLICT);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+        assertThat(redis.opsForHash().get(keys().get(2), "user:1")).isEqualTo(next);
+        assertThat(redis.opsForHash().get(keys().get(2), "state:" + old)).isEqualTo("RELEASED");
+        assertThat(redis.opsForHash().get(keys().get(2), "owner:" + old)).isEqualTo("1");
+    }
+
+    @Test
+    void anotherUserAndUnknownRequestCannotChangeStock() {
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        stock.reserve(1L, GOODS_ID, request);
+        assertThat(stock.confirm(2L, GOODS_ID, request, 1L)).isEqualTo(OWNER_MISMATCH);
+        assertThat(stock.release(2L, GOODS_ID, request)).isEqualTo(OWNER_MISMATCH);
+        String missing = requestId();
+        assertThat(stock.confirm(1L, GOODS_ID, missing, 1L)).isEqualTo(NOT_FOUND);
+        assertThat(stock.release(1L, GOODS_ID, missing)).isEqualTo(NOT_FOUND);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+        assertThat(redis.opsForHash().get(keys().get(2), "state:" + request)).isEqualTo("PENDING");
+    }
+
+    @Test
+    void concurrentReleaseRestoresExactlyOneItem() throws Exception {
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        stock.reserve(1L, GOODS_ID, request);
+        List<SeckillStockMutationStatus> results = concurrently(index -> stock.release(1L, GOODS_ID, request));
+        assertThat(results.stream().filter(status -> status == SUCCESS).count()).isEqualTo(1);
+        assertThat(results.stream().filter(status -> status == ALREADY_APPLIED).count()).isEqualTo(19);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("5");
+    }
+
+    @Test
+    void concurrentConfirmOnlyWritesOnce() throws Exception {
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        stock.reserve(1L, GOODS_ID, request);
+        List<SeckillStockMutationStatus> results = concurrently(index -> stock.confirm(1L, GOODS_ID, request, 10L));
+        assertThat(results.stream().filter(status -> status == SUCCESS).count()).isEqualTo(1);
+        assertThat(results.stream().filter(status -> status == ALREADY_APPLIED).count()).isEqualTo(19);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+        assertThat(redis.opsForHash().get(keys().get(2), "order:" + request)).isEqualTo("10");
+    }
+
+    @Test
+    void concurrentConfirmAndReleaseProduceOnlyOneTerminalState() throws Exception {
+        // 只检验状态互斥；业务不能在数据库提交结果不明时同时尝试这两个动作。
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        stock.reserve(1L, GOODS_ID, request);
+        List<SeckillStockMutationStatus> results = concurrently(index -> index % 2 == 0
+                ? stock.confirm(1L, GOODS_ID, request, 10L) : stock.release(1L, GOODS_ID, request));
+        assertThat(results.stream().filter(status -> status == SUCCESS).count()).isEqualTo(1);
+        assertThat(results.stream().filter(status -> status == ALREADY_APPLIED).count()).isEqualTo(9);
+        assertThat(results.stream().filter(status -> status == STATE_CONFLICT).count()).isEqualTo(10);
+        Object state = redis.opsForHash().get(keys().get(2), "state:" + request);
+        if ("CONFIRMED".equals(state)) {
+            assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+            assertThat(redis.opsForHash().get(keys().get(2), "user:1")).isEqualTo(request);
+            assertThat(redis.opsForHash().get(keys().get(2), "order:" + request)).isEqualTo("10");
+        } else {
+            assertThat(state).isEqualTo("RELEASED");
+            assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("5");
+            assertThat(redis.opsForHash().hasKey(keys().get(2), "user:1")).isFalse();
+            assertThat(redis.opsForHash().hasKey(keys().get(2), "order:" + request)).isFalse();
+        }
+    }
+
+    @Test
+    void existingReservationsCanFinishAfterActivityEnds() {
+        warmup.warmup(GOODS_ID);
+        String confirmed = requestId();
+        String released = requestId();
+        stock.reserve(1L, GOODS_ID, confirmed);
+        stock.reserve(2L, GOODS_ID, released);
+        redis.opsForHash().put(keys().get(1), "endAt", "1");
+        assertThat(stock.confirm(1L, GOODS_ID, confirmed, 1L)).isEqualTo(SUCCESS);
+        assertThat(stock.release(2L, GOODS_ID, released)).isEqualTo(SUCCESS);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "bad", "1.5", "05", "2147483647", "9223372036854775807"})
+    void releaseRejectsMalformedOrOverflowingStockBeforeAnyWrite(String value) {
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        stock.reserve(1L, GOODS_ID, request);
+        redis.opsForValue().set(keys().get(0), value);
+        assertThat(stock.release(1L, GOODS_ID, request)).isEqualTo(NOT_READY);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo(value);
+        assertThat(redis.opsForHash().get(keys().get(2), "user:1")).isEqualTo(request);
+        assertThat(redis.opsForHash().get(keys().get(2), "state:" + request)).isEqualTo("PENDING");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"type", "missing", "ready", "init", "owner", "created", "binding", "order", "state"})
+    void incompleteCacheCannotBeConfirmedOrReleased(String damage) {
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        stock.reserve(1L, GOODS_ID, request);
+        switch (damage) {
+            case "type": redis.opsForValue().set(keys().get(1), "bad"); break;
+            case "missing": redis.delete(keys().get(0)); break;
+            case "ready": redis.opsForHash().put(keys().get(1), "ready", "0"); break;
+            case "init": redis.opsForHash().delete(keys().get(2), "_init"); break;
+            case "owner": redis.opsForHash().delete(keys().get(2), "owner:" + request); break;
+            case "created": redis.opsForHash().delete(keys().get(2), "created:" + request); break;
+            case "binding": redis.opsForHash().put(keys().get(2), "user:1", "another-request"); break;
+            case "order": redis.opsForHash().put(keys().get(2), "order:" + request, "10"); break;
+            case "state": redis.opsForHash().delete(keys().get(2), "state:" + request); break;
+            default: throw new AssertionError(damage);
+        }
+        Object before = redis.opsForHash().entries(keys().get(2));
+        assertThat(stock.confirm(1L, GOODS_ID, request, 1L)).isEqualTo(NOT_READY);
+        assertThat(stock.release(1L, GOODS_ID, request)).isEqualTo(NOT_READY);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("missing".equals(damage) ? null : "4");
+        assertThat(redis.opsForHash().entries(keys().get(2))).isEqualTo(before);
+    }
+
+    @Test
+    void mutationsValidateJavaAndLuaArguments() {
+        warmup.warmup(GOODS_ID);
+        String request = requestId();
+        assertThatThrownBy(() -> stock.confirm(1L, GOODS_ID, request, 0L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> stock.confirm(1L, GOODS_ID, request, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> stock.release(0L, GOODS_ID, request)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> stock.release(1L, GOODS_ID, "bad")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> stock.release(1L, 0L, request)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(redis.execute(script("seckill-confirm.lua"), keys(), "1", request, "0"))
+                .isEqualTo(INVALID_ARGUMENT.getCode());
+        assertThat(redis.execute(script("seckill-confirm.lua"), keys(), "bad", request, "1"))
+                .isEqualTo(INVALID_ARGUMENT.getCode());
+        assertThat(redis.execute(script("seckill-confirm.lua"), keys(), "1", request))
+                .isEqualTo(INVALID_ARGUMENT.getCode());
+        assertThat(redis.execute(script("seckill-release.lua"), keys(), "1", "bad"))
+                .isEqualTo(INVALID_ARGUMENT.getCode());
+        assertThat(redis.execute(script("seckill-release.lua"), keys(), "1", request, "extra"))
+                .isEqualTo(INVALID_ARGUMENT.getCode());
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("5");
+    }
+
     private List<SeckillReserveStatus> concurrentReservations(boolean sameUser, boolean sameRequest) throws Exception {
+        String sharedRequest = requestId();
+        return concurrently(index -> stock.reserve(sameUser ? 1L : index + 1L, GOODS_ID,
+                sameRequest ? sharedRequest : requestId()));
+    }
+
+    private <T> List<T> concurrently(IntFunction<T> operation) throws Exception {
         int count = 20;
         ExecutorService executor = Executors.newFixedThreadPool(count);
         CountDownLatch ready = new CountDownLatch(count);
         CountDownLatch start = new CountDownLatch(1);
-        List<Future<SeckillReserveStatus>> futures = new ArrayList<>();
-        String sharedRequest = requestId();
+        List<Future<T>> futures = new ArrayList<>();
         try {
             for (int index = 0; index < count; index++) {
-                final long userId = sameUser ? 1 : index + 1;
-                final String request = sameRequest ? sharedRequest : requestId();
+                final int taskIndex = index;
                 futures.add(executor.submit(() -> {
                     ready.countDown();
                     if (!start.await(5, TimeUnit.SECONDS)) {
                         throw new IllegalStateException("等待并发启动超时");
                     }
-                    return stock.reserve(userId, GOODS_ID, request);
+                    return operation.apply(taskIndex);
                 }));
             }
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            List<SeckillReserveStatus> results = new ArrayList<>();
-            for (Future<SeckillReserveStatus> future : futures) {
+            List<T> results = new ArrayList<>();
+            for (Future<T> future : futures) {
                 results.add(future.get(10, TimeUnit.SECONDS));
             }
             return results;

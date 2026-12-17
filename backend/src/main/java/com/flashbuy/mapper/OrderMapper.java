@@ -17,6 +17,16 @@ public interface OrderMapper {
     /** 返回插入行数，生成的订单主键回填到 order.id。 */
     int insertOrder(OrderInfo order);
 
+    /**
+     * 按预扣请求ID查询订单，不存在返回null；供后端核对提交结果使用。
+     * 若用于向用户返回结果，Service还必须核对订单的userId和goodsId。
+     * 查询不到不代表事务已经回滚，不可据此直接释放Redis库存。
+     */
+    OrderInfo selectOrderByRequestId(@Param("requestId") String requestId);
+
+    /** 受控预热时读取已关闭订单，标记其库存已包含在数据库快照中。 */
+    List<OrderInfo> selectClosedOrdersByGoodsId(@Param("goodsId") Long goodsId);
+
     /** 只查询当前用户自己的订单；不存在或属于其他用户时返回 null。 */
     OrderInfo selectOrderByIdAndUserId(@Param("orderId") Long orderId,
                                      @Param("userId") Long userId);

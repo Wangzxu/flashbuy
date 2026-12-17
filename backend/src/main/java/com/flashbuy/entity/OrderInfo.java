@@ -16,6 +16,10 @@ import java.time.LocalDateTime;
 public class OrderInfo {
 
     private Long id;
+
+    /** 对应Redis预扣的32位请求ID；历史订单及尚未接入预扣的订单可以为空。 */
+    private String requestId;
+
     private Long userId;
     private Long goodsId;
     private String goodsName;

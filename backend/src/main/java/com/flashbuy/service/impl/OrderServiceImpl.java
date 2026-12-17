@@ -1,6 +1,5 @@
 package com.flashbuy.service.impl;
 
-import com.flashbuy.common.OrderStatus;
 import com.flashbuy.common.PageResult;
 import com.flashbuy.common.ResultStatusOrder;
 import com.flashbuy.dto.OrderListDto;
@@ -10,11 +9,12 @@ import com.flashbuy.exception.OrderException;
 import com.flashbuy.mapper.GoodsMapper;
 import com.flashbuy.mapper.OrderMapper;
 import com.flashbuy.service.OrderService;
+import com.flashbuy.service.OrderCancelStockSyncService;
+import com.flashbuy.service.OrderCancelTransactionService;
 import com.flashbuy.vo.OrderDetailVo;
 import com.flashbuy.vo.OrderListVo;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,14 +25,20 @@ import java.util.List;
  * @author Wangzxu
  */
 @Service
+@Slf4j
 public class OrderServiceImpl implements OrderService {
 
     private final OrderMapper orderMapper;
     private final GoodsMapper goodsMapper;
+    private final OrderCancelTransactionService cancelTransactions;
+    private final OrderCancelStockSyncService cancelStockSync;
 
-    public OrderServiceImpl(OrderMapper orderMapper, GoodsMapper goodsMapper) {
+    public OrderServiceImpl(OrderMapper orderMapper, GoodsMapper goodsMapper,
+                            OrderCancelTransactionService cancelTransactions, OrderCancelStockSyncService cancelStockSync) {
         this.orderMapper = orderMapper;
         this.goodsMapper = goodsMapper;
+        this.cancelTransactions = cancelTransactions;
+        this.cancelStockSync = cancelStockSync;
     }
 
     @Override
@@ -64,39 +70,20 @@ public class OrderServiceImpl implements OrderService {
     }
 
     /**
-     * 删除自己的对应订单
+     * 关闭订单、恢复MySQL库存并持久化Redis同步任务，事务提交后尝试同步。
      *
      * @param orderId
      * @param userId
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void deleteOrder(Long orderId, Long userId) {
-        if(orderId == null || orderId <= 0) {
-            throw new OrderException(ResultStatusOrder.PARAM_ERROR);
+        cancelTransactions.cancel(orderId, userId);
+        // 独立Bean的事务已提交；正常及重复取消都可尝试同步，任务按orderId幂等。
+        try {
+            cancelStockSync.sync(orderId);
+        } catch (RuntimeException exception) {
+            log.error("订单已取消，Redis库存待同步，orderId={}", orderId, exception);
         }
-        OrderInfo order = orderMapper.selectOrderForUpdate(orderId, userId);
-        if (order == null) {
-            throw new OrderException(ResultStatusOrder.ORDER_NOT_EXIST);
-        }
-        if (order.getStatus() == OrderStatus.CLOSED.getCode()) {
-            return;
-        }
-        if (order.getStatus() != OrderStatus.UNPAID.getCode()) {
-            throw new OrderException(ResultStatusOrder.ORDER_CANNOT_CANCEL);
-        }
-
-        int rowsOrder = orderMapper.closeUnpaidOrder(orderId, userId);
-        if (rowsOrder != 1) {
-            throw new DataIntegrityViolationException("订单状态更新失败");
-        }
-        Long goodsId = order.getGoodsId();
-        int rowsStock = goodsMapper.restoreStock(goodsId, order.getGoodsCount());
-        if (rowsStock != 1) {
-            throw new DataIntegrityViolationException("库存恢复失败");
-        }
-
-        return;
     }
 
     /**

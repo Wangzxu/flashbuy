@@ -6,6 +6,7 @@
 
     <resultMap id="OrderInfoResultMap" type="com.flashbuy.entity.OrderInfo">
         <id column="id" property="id"/>
+        <result column="request_id" property="requestId"/>
         <result column="user_id" property="userId"/>
         <result column="goods_id" property="goodsId"/>
         <result column="goods_name" property="goodsName"/>
@@ -16,16 +17,29 @@
         <result column="pay_time" property="payTime"/>
     </resultMap>
 
+    <select id="selectOrderByRequestId" resultMap="OrderInfoResultMap">
+        SELECT id, request_id, user_id, goods_id, goods_name, goods_count, goods_price,
+               status, create_time, pay_time
+        FROM order_info
+        WHERE request_id = #{requestId,jdbcType=CHAR}
+    </select>
+
     <select id="selectOrderByIdAndUserId" resultMap="OrderInfoResultMap">
-        SELECT id, user_id, goods_id, goods_name, goods_count, goods_price,
+        SELECT id, request_id, user_id, goods_id, goods_name, goods_count, goods_price,
                status, create_time, pay_time
         FROM order_info
         WHERE id = #{orderId}
           AND user_id = #{userId}
     </select>
 
+    <select id="selectClosedOrdersByGoodsId" resultMap="OrderInfoResultMap">
+        SELECT id, request_id, user_id, goods_id, goods_name, goods_count, goods_price,
+               status, create_time, pay_time
+        FROM order_info WHERE goods_id = #{goodsId} AND status = 2 ORDER BY id
+    </select>
+
     <select id="selectOrderForUpdate" resultMap="OrderInfoResultMap">
-        SELECT id, user_id, goods_id, goods_name, goods_count, goods_price,
+        SELECT id, request_id, user_id, goods_id, goods_name, goods_count, goods_price,
                status, create_time, pay_time
         FROM order_info
         WHERE id = #{orderId}
@@ -49,7 +63,7 @@
     </select>
 
     <select id="selectOrderPage" resultMap="OrderInfoResultMap">
-        SELECT id, user_id, goods_id, goods_name, goods_count, goods_price,
+        SELECT id, request_id, user_id, goods_id, goods_name, goods_count, goods_price,
                status, create_time, pay_time
         FROM order_info
         WHERE user_id = #{userId}
@@ -60,10 +74,10 @@
     <insert id="insertOrder" parameterType="com.flashbuy.entity.OrderInfo"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO order_info
-            (user_id, goods_id, goods_name, goods_count, goods_price,
+            (request_id, user_id, goods_id, goods_name, goods_count, goods_price,
              status, create_time, pay_time)
         VALUES
-            (#{userId}, #{goodsId}, #{goodsName}, #{goodsCount}, #{goodsPrice},
+            (#{requestId,jdbcType=CHAR}, #{userId}, #{goodsId}, #{goodsName}, #{goodsCount}, #{goodsPrice},
              #{status}, #{createTime}, #{payTime,jdbcType=TIMESTAMP})
     </insert>
 

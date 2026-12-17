@@ -84,6 +84,75 @@ class SeckillMapperTest {
     }
 
     @Test
+    void requestIdIsPersistedAndAvailableThroughAllOrderQueries() {
+        OrderInfo order = newOrder(1L);
+        order.setRequestId("0123456789abcdef0123456789abcdef");
+        orderMapper.insertOrder(order);
+
+        OrderInfo loaded = orderMapper.selectOrderByRequestId(order.getRequestId());
+        assertThat(loaded.getId()).isEqualTo(order.getId());
+        assertThat(loaded.getRequestId()).isEqualTo(order.getRequestId());
+        assertThat(loaded.getUserId()).isEqualTo(1L);
+        assertThat(loaded.getGoodsId()).isEqualTo(GOODS_ID);
+        assertThat(loaded.getGoodsName()).isEqualTo(order.getGoodsName());
+        assertThat(loaded.getGoodsPrice()).isEqualByComparingTo("19.90");
+        assertThat(orderMapper.selectOrderByIdAndUserId(order.getId(), 1L).getRequestId())
+                .isEqualTo(order.getRequestId());
+        assertThat(orderMapper.selectOrderPage(1L, 0, 10).get(0).getRequestId())
+                .isEqualTo(order.getRequestId());
+        new TransactionTemplate(transactionManager).execute(status -> {
+            assertThat(orderMapper.selectOrderForUpdate(order.getId(), 1L).getRequestId())
+                    .isEqualTo(order.getRequestId());
+            return null;
+        });
+        assertThat(orderMapper.selectOrderByRequestId("ffffffffffffffffffffffffffffffff")).isNull();
+    }
+
+    @Test
+    void requestIdUniqueConstraintPreventsAnotherOrderEvenForAnotherUser() {
+        OrderInfo first = newOrder(1L);
+        first.setRequestId("0123456789abcdef0123456789abcdef");
+        orderMapper.insertOrder(first);
+        OrderInfo duplicate = newOrder(2L);
+        duplicate.setRequestId(first.getRequestId());
+
+        assertThatThrownBy(() -> orderMapper.insertOrder(duplicate)).isInstanceOf(DuplicateKeyException.class);
+        assertThat(orderMapper.selectOrderByRequestId(first.getRequestId()).getId()).isEqualTo(first.getId());
+        assertThat(orderMapper.countOrdersByUserId(2L)).isZero();
+    }
+
+    @Test
+    void multipleLegacyOrdersCanKeepNullRequestId() {
+        OrderInfo first = newOrder(1L);
+        OrderInfo second = newOrder(1L);
+        orderMapper.insertOrder(first);
+        orderMapper.insertOrder(second);
+
+        assertThat(orderMapper.countOrdersByUserId(1L)).isEqualTo(2);
+        assertThat(orderMapper.selectOrderByIdAndUserId(first.getId(), 1L).getRequestId()).isNull();
+        assertThat(orderMapper.selectOrderByRequestId(null)).isNull();
+    }
+
+    @Test
+    void rolledBackOrderDoesNotLeaveRequestIdOrStockDeduction() {
+        String requestId = "0123456789abcdef0123456789abcdef";
+        assertThatThrownBy(() -> new TransactionTemplate(transactionManager).execute(status -> {
+            goodsMapper.reduceStock(GOODS_ID);
+            OrderInfo order = newOrder(1L);
+            order.setRequestId(requestId);
+            orderMapper.insertOrder(order);
+            throw new IllegalStateException("模拟事务回滚");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(orderMapper.selectOrderByRequestId(requestId)).isNull();
+        assertThat(goodsMapper.selectGoodsById(GOODS_ID).getStockCount()).isEqualTo(2);
+        OrderInfo retried = newOrder(1L);
+        retried.setRequestId(requestId);
+        assertThat(orderMapper.insertOrder(retried)).isEqualTo(1);
+        assertThat(orderMapper.selectOrderByRequestId(requestId).getId()).isEqualTo(retried.getId());
+    }
+
+    @Test
     void findsPurchaseByBothUserAndGoodsAndFillsGeneratedId() {
         assertThat(miaoshaOrderMapper.selectMiaoshaOrder(1L, GOODS_ID)).isNull();
         OrderInfo order = newOrder(1L);
