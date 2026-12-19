@@ -1,4 +1,6 @@
 -- 仅供隔离的 H2 测试库使用，不连接本地 MySQL。
+DROP TABLE IF EXISTS seckill_message_outbox;
+DROP TABLE IF EXISTS seckill_request;
 DROP TABLE IF EXISTS seckill_stock_sync_task;
 DROP TABLE IF EXISTS order_cancel_stock_task;
 DROP TABLE IF EXISTS miaosha_order;
@@ -68,6 +70,37 @@ CREATE TABLE seckill_stock_sync_task (
     attempts INT NOT NULL DEFAULT 0,
     next_attempt_at TIMESTAMP NOT NULL,
     last_error VARCHAR(255)
+);
+
+CREATE TABLE seckill_request (
+    request_id CHAR(32) PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES miaosha_user(id),
+    goods_id BIGINT NOT NULL REFERENCES miaosha_goods(goods_id),
+    status INT NOT NULL DEFAULT 0,
+    reserved_at TIMESTAMP(3) NOT NULL,
+    order_id BIGINT UNIQUE REFERENCES order_info(id),
+    failure_code INT,
+    last_error VARCHAR(255),
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    CONSTRAINT ck_seckill_request_result CHECK (
+        (status = 0 AND order_id IS NULL AND failure_code IS NULL)
+        OR (status = 1 AND order_id IS NOT NULL AND failure_code IS NULL)
+        OR (status = 2 AND order_id IS NULL AND failure_code IS NOT NULL AND failure_code > 0)
+        OR (status = 3 AND order_id IS NULL AND failure_code IS NULL)
+    )
+);
+
+CREATE TABLE seckill_message_outbox (
+    message_id CHAR(32) PRIMARY KEY,
+    request_id CHAR(32) NOT NULL UNIQUE REFERENCES seckill_request(request_id),
+    payload TEXT NOT NULL,
+    status INT NOT NULL DEFAULT 0 CHECK (status IN (0, 1, 2, 3)),
+    attempts INT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TIMESTAMP(3) NOT NULL,
+    last_error VARCHAR(255),
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
 
 INSERT INTO miaosha_user (id) VALUES (1), (2);

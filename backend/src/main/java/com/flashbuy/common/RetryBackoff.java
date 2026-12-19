@@ -3,7 +3,7 @@ package com.flashbuy.common;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 
-/** 库存同步任务统一退避策略，扫描时间可能晚于计划时间。 @author Wangzxu */
+/** 持久任务统一退避策略，扫描时间可能晚于计划时间。 @author Wangzxu */
 public final class RetryBackoff {
     private RetryBackoff() {
     }

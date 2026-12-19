@@ -5,6 +5,7 @@
 从项目 SQL 提取真实表结构，不清空原业务库或已有数据库。
 
 需要 Python 3.9+、MySQL 命令行、JDK 8、Redis 可执行文件以及已构建的后端 JAR。
+这些脚本验证同步下单阶段，启动临时应用时显式设置 `FLASHBUY_MQ_ENABLED=false`，不连接本机业务 RabbitMQ。
 脚本使用 Python 标准库；安装了 `psutil` 时会额外采样应用内存和 CPU 时间。
 工具路径可通过 `--mysql-exe`、`--java-exe`、`--redis-exe` 调整。
 

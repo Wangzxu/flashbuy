@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flashbuy.mapper.SeckillMessageOutboxMapper">
+    <sql id="columns">
+        message_id, request_id, payload, status, attempts, next_attempt_at,
+        last_error, created_at, updated_at
+    </sql>
+
+    <insert id="insertPending">
+        INSERT INTO seckill_message_outbox
+            (message_id, request_id, payload, status, attempts, next_attempt_at, created_at, updated_at)
+        VALUES (#{messageId}, #{requestId}, #{payload}, 0, 0, #{nextAttemptAt}, #{createdAt}, #{createdAt})
+    </insert>
+
+    <select id="selectByMessageId" resultType="com.flashbuy.entity.SeckillMessageOutbox">
+        SELECT <include refid="columns" /> FROM seckill_message_outbox WHERE message_id = #{messageId}
+    </select>
+
+    <select id="selectByRequestId" resultType="com.flashbuy.entity.SeckillMessageOutbox">
+        SELECT <include refid="columns" /> FROM seckill_message_outbox WHERE request_id = #{requestId}
+    </select>
+
+    <select id="selectDueMessageIds" resultType="string">
+        SELECT message_id FROM seckill_message_outbox
+        WHERE status IN (0, 1) AND next_attempt_at &lt;= #{now}
+        ORDER BY next_attempt_at, message_id LIMIT #{limit}
+    </select>
+
+    <update id="claimForSend">
+        UPDATE seckill_message_outbox
+        SET status = 1, attempts = attempts + 1, next_attempt_at = #{leaseUntil}, updated_at = #{now}
+        WHERE message_id = #{messageId} AND attempts = #{expectedAttempts}
+          AND status IN (0, 1) AND next_attempt_at &lt;= #{now} AND #{leaseUntil} &gt; #{now}
+    </update>
+
+    <update id="markConfirmed">
+        UPDATE seckill_message_outbox
+        SET status = 2, last_error = NULL, updated_at = #{now}
+        WHERE message_id = #{messageId} AND status = 1 AND attempts = #{attempt}
+    </update>
+
+    <update id="recordFailure">
+        UPDATE seckill_message_outbox
+        SET status = 0, next_attempt_at = #{nextAttemptAt}, last_error = #{lastError}, updated_at = #{now}
+        WHERE message_id = #{messageId} AND status = 1 AND attempts = #{attempt}
+    </update>
+
+    <update id="markReviewRequired">
+        UPDATE seckill_message_outbox
+        SET status = 3, last_error = #{lastError}, updated_at = #{now}
+        WHERE message_id = #{messageId} AND status = 1 AND attempts = #{attempt}
+    </update>
+</mapper>

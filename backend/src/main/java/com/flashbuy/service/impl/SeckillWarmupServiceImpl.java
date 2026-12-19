@@ -90,7 +90,8 @@ public class SeckillWarmupServiceImpl implements SeckillWarmupService {
         List<OrderInfo> closedOrders = orderMapper.selectClosedOrdersByGoodsId(goodsId);
 
         // 执行脚本获取预热权限
-        Long confirm = redisTemplate.execute(claimScript, Arrays.asList(stockKey, activityKey, reservationKey));
+        Long confirm = redisTemplate.execute(claimScript, Arrays.asList(stockKey, activityKey, reservationKey,
+                RedisKeys.seckillPublishDue(goodsId)));
         if (confirm == null || confirm != 1L) {
             throw new IllegalStateException("初始化资格未取得，请核对现有缓存；禁止覆盖");
         }

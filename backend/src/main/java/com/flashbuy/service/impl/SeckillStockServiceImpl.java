@@ -57,14 +57,14 @@ public class SeckillStockServiceImpl implements SeckillStockService {
     public SeckillStockMutationStatus confirm(Long userId, Long goodsId, String requestId, Long orderId) {
         validateRequest(userId, requestId);
         Assert.isTrue(orderId != null && orderId > 0, "订单ID必须大于0");
-        return mutationResult(redisTemplate.execute(confirmScript, keys(goodsId),
+        return mutationResult(redisTemplate.execute(confirmScript, keysWithPublishIndex(goodsId),
                 userId.toString(), requestId, orderId.toString()), "确认");
     }
 
     @Override
     public SeckillStockMutationStatus release(Long userId, Long goodsId, String requestId) {
         validateRequest(userId, requestId);
-        return mutationResult(redisTemplate.execute(releaseScript, keys(goodsId),
+        return mutationResult(redisTemplate.execute(releaseScript, keysWithPublishIndex(goodsId),
                 userId.toString(), requestId), "释放");
     }
 
@@ -98,6 +98,11 @@ public class SeckillStockServiceImpl implements SeckillStockService {
     private List<String> keys(Long goodsId) {
         return Arrays.asList(RedisKeys.seckillStock(goodsId), RedisKeys.seckillActivity(goodsId),
                 RedisKeys.seckillReservations(goodsId));
+    }
+
+    private List<String> keysWithPublishIndex(Long goodsId) {
+        return Arrays.asList(RedisKeys.seckillStock(goodsId), RedisKeys.seckillActivity(goodsId),
+                RedisKeys.seckillReservations(goodsId), RedisKeys.seckillPublishDue(goodsId));
     }
 
     private DefaultRedisScript<Long> loadScript(String file) {

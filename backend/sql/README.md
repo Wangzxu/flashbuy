@@ -4,6 +4,7 @@
 - 地址：`127.0.0.1:3306`
 - 字符集：`utf8mb4`
 - 表：`goods`（基础商品）、`miaosha_goods`（秒杀商品）、`miaosha_user`（登录用户）、`order_info`（订单）、`miaosha_order`（秒杀购买记录）
+- 异步下单基础表：`seckill_request`（购买请求）、`seckill_message_outbox`（待发送消息）。消息发送端已接入，异步受理和消费者待实现，接口仍为同步下单。
 - 关联：`goods.id = miaosha_goods.goods_id`
 - 当前约定每件商品只有一条秒杀记录，通过 `goods_id` 的唯一索引保证。
 
@@ -21,6 +22,7 @@ mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -p
 SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/init.sql;
 SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/login.sql;
 SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/order.sql;
+SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/mq.sql;
 ```
 
 也可以在 Navicat 中打开 `init.sql`，连接本机 MySQL 后执行完整脚本。
@@ -65,6 +67,17 @@ RELEASE任务只在原事务确定回滚之后另行提交，orderId为空。
 ```sql
 SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/migrations/004_add_seckill_stock_sync_task.sql;
 ```
+
+MQ 异步下单第一步新增 `seckill_request` 和 `seckill_message_outbox`，已有库执行：
+
+```sql
+SOURCE F:/java_dev/projects/miaosha/flashbuy/backend/sql/migrations/005_add_seckill_request_and_outbox.sql;
+```
+
+`mq.sql` 与该迁移提供相同的表结构，可重复执行，不插入请求或消息样例，不修改已有订单和库存。
+请求状态为 0 处理中、1 成功、2 确定失败、3 待核对；消息状态为 0 待发送、1 发送中、2 发送已确认、3 待核对。
+请求与消息同事务插入，同一个 requestId 只允许一条下单消息。消息发送确认不等于下单成功。
+字段、Mapper 方法和后续事务边界见 [../MQ.md](../MQ.md)。
 
 ## 登录测试账号
 

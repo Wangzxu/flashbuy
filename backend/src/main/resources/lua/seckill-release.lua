@@ -1,8 +1,8 @@
--- KEYS：1库存String，2活动Hash，3资格及请求状态Hash（与reserve完全一致）。
+-- KEYS：1库存String，2活动Hash，3资格及请求状态Hash，4可选的异步发送到期索引。
 -- ARGV：1用户ID，2请求ID。
 -- 仅供确定数据库事务回滚后的补偿，不能用于订单取消或提交结果不明。
 -- 返回值对应SeckillStockMutationStatus。
-if #KEYS ~= 3 or #ARGV ~= 2 then return 6 end
+if (#KEYS ~= 3 and #KEYS ~= 4) or #ARGV ~= 2 then return 6 end
 
 local userId = ARGV[1]
 local requestId = ARGV[2]
@@ -57,4 +57,7 @@ redis.call('INCR', KEYS[1])
 redis.call('HDEL', KEYS[3], userField)
 -- 保留归属和终态用于幂等重试，不能删除整条请求记录。
 redis.call('HSET', KEYS[3], stateField, 'RELEASED')
+if KEYS[4] and redis.call('TYPE', KEYS[4]).ok == 'zset' then
+    redis.call('ZREM', KEYS[4], requestId)
+end
 return 0

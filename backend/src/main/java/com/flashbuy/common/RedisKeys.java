@@ -40,4 +40,8 @@ public final class RedisKeys {
     public static String seckillReservations(Long goodsId) {
         return seckillPrefix(goodsId) + "reservations";
     }
+
+    public static String seckillPublishDue(Long goodsId) {
+        return seckillPrefix(goodsId) + "publish-due";
+    }
 }

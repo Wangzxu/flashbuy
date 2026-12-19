@@ -14,6 +14,8 @@ Redis 库存预热、Lua 预扣、确认、失败释放和取消库存同步说�
 
 本机压测脚本、隔离测试数据和资源保护说明见 [backend/loadtest/README.md](backend/loadtest/README.md)，实测报告保存在 `backend/loadtest/reports/`。
 
+MQ 异步下单已提供请求/消息表及 RabbitMQ 发送端，支持持久消息、发送确认、退回处理、确认超时和退避重试，见 [backend/MQ.md](backend/MQ.md)。异步受理、消费者和结果查询待实现，当前下单接口仍同步返回订单号。
+
 ## 代码来源
 
 前端页面、静态资源及部分学习参考代码来源于 [qiurunze123/miaosha](https://github.com/qiurunze123/miaosha)。本仓库独立记录「瞬购」的后端学习过程，保留复用文件中的原有作者声明。
@@ -70,7 +72,7 @@ mvn spring-boot:run
 - 启动检查：`http://localhost:8081/api/health`，返回 `{"status":"UP"}`。
 - 登录页预览：`http://localhost:8081/login/to_login`。
 - 默认端口是 `8081`，避免与原项目常用的 `8080` 冲突。
-- 当前已接入本机 `flashbuy` 数据库和 Redis 工具，使用对应功能时需要启动 MySQL、Redis；RabbitMQ 后续再加入。
+- 当前已接入本机 `flashbuy` 数据库、Redis 和 RabbitMQ 发送端；MQ 默认连接本机 `5672`、vhost `flashbuy`。可用 `FLASHBUY_MQ_ENABLED=false` 关闭 MQ 功能。
 - 数据源与 Mapper XML 扫描配置位于 `backend/src/main/resources/application.yml`，本机密码由自动导入的 `application-local.yml` 提供；该本机文件已被 Git 忽略，也可使用 `MYSQL_PASSWORD` 环境变量覆盖。
 - 新检出项目时，将 `backend/src/main/resources/application-local.example.yml` 复制为同目录的 `application-local.yml`，填写自己的 MySQL 密码，并按 `backend/sql/README.md` 初始化数据库。
 - 登录页已接入数据库校验，成功后显示“登录成功”；后端同步下单接口已实现，原前端购买流程仍待联调。

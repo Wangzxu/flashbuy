@@ -19,6 +19,17 @@ spring:
     database: ${REDIS_DATABASE:0}
     password: ${REDIS_PASSWORD:}
     timeout: 3s
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: ${RABBITMQ_VHOST:flashbuy}
+    connection-timeout: 3s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
 
 mybatis:
   mapper-locations: classpath:/mapper/*.xml
@@ -28,6 +39,15 @@ mybatis:
 
 
 flashbuy:
+  mq:
+    enabled: ${FLASHBUY_MQ_ENABLED:true}
+    publisher-job-enabled: true
+    interval-ms: 5000
+    initial-delay-ms: 10000
+    batch-size: 50
+    confirm-timeout-ms: 5000
+    lease-seconds: 30
+    max-attempts: 10
   seckill-stock-sync:
     enabled: true
     interval-ms: 5000

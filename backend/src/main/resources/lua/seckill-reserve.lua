@@ -1,14 +1,15 @@
--- KEYS：1库存String，2活动Hash，3资格及请求状态Hash。
+-- KEYS：1库存String，2活动Hash，3资格及请求状态Hash，4可选的异步发送到期索引ZSET。
 -- ARGV：1用户ID，2服务端生成的32位小写UUID，3服务端当前毫秒时间。
 -- 返回值对应SeckillReserveStatus。脚本使用Redis 3.2支持的命令。
 
-if #KEYS ~= 3 or #ARGV ~= 3 then
+if (#KEYS ~= 3 and #KEYS ~= 4) or #ARGV ~= 3 then
     return 8
 end
 
 local userId = ARGV[1]
 local requestId = ARGV[2]
 local now = tonumber(ARGV[3])
+local dueKey = KEYS[4]
 
 if not string.match(userId, '^[1-9][0-9]*$')
     or #requestId ~= 32
@@ -28,12 +29,18 @@ if redis.call('HGET', KEYS[2], 'ready') ~= '1'
     or redis.call('HGET', KEYS[3], '_init') ~= '1' then
     return 1
 end
+if dueKey then
+    local dueType = redis.call('TYPE', dueKey).ok
+    if dueType ~= 'none' and dueType ~= 'zset' then return 1 end
+end
 
 local userField = 'user:' .. userId
 local ownerField = 'owner:' .. requestId
 local stateField = 'state:' .. requestId
 local createdField = 'created:' .. requestId
 local orderField = 'order:' .. requestId
+local publishField = 'publish:' .. requestId
+local attemptField = 'publishAttempt:' .. requestId
 local oldState = redis.call('HGET', KEYS[3], stateField)
 
 -- 已有请求先返回原状态，避免售罄或活动结束后重试时再次扣库存。
@@ -42,6 +49,14 @@ if oldState then
         and redis.call('HGET', KEYS[3], ownerField) == userId then
         if redis.call('HGET', KEYS[3], userField) ~= requestId then
             return 1
+        end
+        if dueKey then
+            local publish = redis.call('HGET', KEYS[3], publishField)
+            if publish == 'PENDING' or publish == 'SENDING' then
+                if not redis.call('ZSCORE', dueKey, requestId) then return 1 end
+            elseif publish ~= 'SENT' and publish ~= 'REVIEW_REQUIRED' then
+                return 1
+            end
         end
         return 6
     end
@@ -53,6 +68,9 @@ if redis.call('HEXISTS', KEYS[3], ownerField) == 1
     or redis.call('HEXISTS', KEYS[3], orderField) == 1 then
     return 1
 end
+if dueKey and (redis.call('HEXISTS', KEYS[3], publishField) == 1
+    or redis.call('HEXISTS', KEYS[3], attemptField) == 1
+    or redis.call('ZSCORE', dueKey, requestId)) then return 1 end
 
 local startAt = tonumber(redis.call('HGET', KEYS[2], 'startAt'))
 local endAt = tonumber(redis.call('HGET', KEYS[2], 'endAt'))
@@ -96,5 +114,10 @@ redis.call('HMSET', KEYS[3],
     ownerField, userId,
     stateField, 'PENDING',
     createdField, ARGV[3])
+
+if dueKey then
+    redis.call('HMSET', KEYS[3], publishField, 'PENDING', attemptField, '0')
+    redis.call('ZADD', dueKey, ARGV[3], requestId)
+end
 
 return 0

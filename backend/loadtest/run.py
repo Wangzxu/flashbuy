@@ -87,7 +87,8 @@ class Runner:
         for filename, tables in [("init.sql", ["goods", "miaosha_goods"]),
                                  ("login.sql", ["miaosha_user"]),
                                  ("order.sql", ["order_info", "miaosha_order", "order_cancel_stock_task",
-                                                "seckill_stock_sync_task"])]:
+                                                "seckill_stock_sync_task"]),
+                                 ("mq.sql", ["seckill_request", "seckill_message_outbox"])]:
             source = (BACKEND / "sql" / filename).read_text(encoding="utf-8")
             for table in tables:
                 match = re.search(r"CREATE TABLE IF NOT EXISTS `" + table + r"`\s*\([\s\S]*?;", source)
@@ -152,7 +153,8 @@ class Runner:
                     "MYSQL_USERNAME": self.args.mysql_user,
                     "MYSQL_PASSWORD": os.environ["MYSQL_PWD"],
                     "REDIS_HOST": "127.0.0.1", "REDIS_PORT": str(self.redis_port),
-                    "REDIS_PASSWORD": "", "REDIS_DATABASE": "0"})
+                    "REDIS_PASSWORD": "", "REDIS_DATABASE": "0",
+                    "FLASHBUY_MQ_ENABLED": "false"})
         self.app = self.start([self.args.java_exe, "-Xms256m", "-Xmx512m", "-jar", str(self.jar),
                                "--server.address=127.0.0.1", "--server.port=" + str(self.app_port)],
                               "application", env)

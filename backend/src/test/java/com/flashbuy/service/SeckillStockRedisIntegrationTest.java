@@ -59,6 +59,7 @@ class SeckillStockRedisIntegrationTest {
 
     @Autowired private SeckillWarmupService warmup;
     @Autowired private SeckillStockService stock;
+    @Autowired private SeckillRedisOutbox outbox;
     @Autowired private StringRedisTemplate redis;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private OrderMapper orders;
@@ -72,6 +73,7 @@ class SeckillStockRedisIntegrationTest {
     @BeforeEach
     void prepare() {
         redis.delete(keys());
+        redis.delete(RedisKeys.seckillPublishDue(GOODS_ID));
         LocalDateTime now = LocalDateTime.now(ZONE);
         jdbc.update("UPDATE miaosha_goods SET stock_count = 5, start_date = ?, end_date = ?",
                 now.minusHours(1), now.plusHours(1));
@@ -80,6 +82,7 @@ class SeckillStockRedisIntegrationTest {
     @AfterEach
     void clearOwnedKeys() {
         redis.delete(keys());
+        redis.delete(RedisKeys.seckillPublishDue(GOODS_ID));
     }
 
     @Test
@@ -400,6 +403,105 @@ class SeckillStockRedisIntegrationTest {
         assertThat(redis.execute(script("seckill-release.lua"), keys(), "1", request, "extra"))
                 .isEqualTo(INVALID_ARGUMENT.getCode());
         assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("5");
+    }
+
+    @Test
+    void asyncRetryReservesOnceAndKeepsStableTaskData() throws Exception {
+        warmup.warmup(GOODS_ID);
+        String clientRequestId = requestId();
+        Long userId = Long.MAX_VALUE;
+        long before = System.currentTimeMillis();
+        List<SeckillRedisOutbox.Reservation> results =
+                concurrently(index -> outbox.reserve(userId, GOODS_ID, clientRequestId));
+        assertThat(results).filteredOn(r -> r.getStatus() == SeckillReserveStatus.SUCCESS).hasSize(1);
+        assertThat(results).filteredOn(r -> r.getStatus() == SeckillReserveStatus.REQUEST_ALREADY_RESERVED).hasSize(19);
+        String request = results.get(0).getRequestId();
+        assertThat(results).allMatch(r -> request.equals(r.getRequestId()));
+        long now = System.currentTimeMillis();
+        assertThat(outbox.findDue(GOODS_ID, now, 10)).containsExactly(request);
+        List<SeckillRedisOutbox.PublishAttempt> claims =
+                concurrently(index -> outbox.claim(GOODS_ID, request, now, now + 30_000));
+        List<SeckillRedisOutbox.PublishAttempt> acquired = new ArrayList<>(claims);
+        acquired.removeIf(java.util.Objects::isNull);
+        assertThat(acquired).hasSize(1);
+        SeckillRedisOutbox.PublishAttempt claimed = acquired.get(0);
+        assertThat(claimed.getUserId()).isEqualTo(userId);
+        assertThat(claimed.getGoodsId()).isEqualTo(GOODS_ID);
+        assertThat(claimed.getReservedAtMillis()).isBetween(before, now);
+        assertThat(claimed.getMessageId()).isEqualTo(request);
+        assertThat(outbox.markPublished(claimed)).isTrue();
+        assertThat(outbox.findDue(GOODS_ID, now + 30_000, 10)).isEmpty();
+        assertThat(outbox.reserve(userId, GOODS_ID, clientRequestId).getStatus())
+                .isEqualTo(SeckillReserveStatus.REQUEST_ALREADY_RESERVED);
+        assertThat(redis.opsForHash().get(keys().get(2), "state:" + request)).isEqualTo("PENDING");
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+    }
+
+    @Test
+    void asyncLeaseExpiryAndRetryRejectOldCallbacks() {
+        warmup.warmup(GOODS_ID);
+        String request = outbox.reserve(1L, GOODS_ID, requestId()).getRequestId();
+        long now = System.currentTimeMillis();
+        SeckillRedisOutbox.PublishAttempt first = outbox.claim(GOODS_ID, request, now, now + 1000);
+        assertThat(outbox.claim(GOODS_ID, request, now + 999, now + 2000)).isNull();
+        SeckillRedisOutbox.PublishAttempt second = outbox.claim(GOODS_ID, request, now + 1000, now + 2000);
+        assertThat(second.getAttempt()).isEqualTo(2);
+        assertThat(second.getMessageId()).isEqualTo(first.getMessageId());
+        assertThat(second.getReservedAtMillis()).isEqualTo(first.getReservedAtMillis());
+        assertThat(outbox.markPublished(first)).isFalse();
+        assertThat(outbox.scheduleRetry(first, now + 5000, "迟到回调")).isFalse();
+        assertThat(outbox.scheduleRetry(second, now + 6000, "发送超时")).isTrue();
+        assertThat(outbox.findDue(GOODS_ID, now + 5999, 10)).isEmpty();
+        assertThat(outbox.findDue(GOODS_ID, now + 6000, 10)).containsExactly(request);
+        SeckillRedisOutbox.PublishAttempt third = outbox.claim(GOODS_ID, request, now + 6000, now + 7000);
+        assertThat(outbox.markReviewRequired(third, "达到发送上限")).isTrue();
+        assertThat(outbox.findDue(GOODS_ID, now + 9000, 10)).isEmpty();
+        assertThat(outbox.markPublished(third)).isFalse();
+        assertThat(redis.opsForHash().get(keys().get(2), "state:" + request)).isEqualTo("PENDING");
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+    }
+
+    @Test
+    void orderConfirmationAndReleaseStopPendingPublishRetries() {
+        warmup.warmup(GOODS_ID);
+        String confirmed = outbox.reserve(1L, GOODS_ID, requestId()).getRequestId();
+        String released = outbox.reserve(2L, GOODS_ID, requestId()).getRequestId();
+        long now = System.currentTimeMillis();
+        SeckillRedisOutbox.PublishAttempt inFlight = outbox.claim(GOODS_ID, released, now, now + 1000);
+        assertThat(stock.confirm(1L, GOODS_ID, confirmed, 12L)).isEqualTo(SUCCESS);
+        assertThat(stock.release(2L, GOODS_ID, released)).isEqualTo(SUCCESS);
+        assertThat(stock.release(2L, GOODS_ID, released)).isEqualTo(ALREADY_APPLIED);
+        assertThat(outbox.scheduleRetry(inFlight, now + 2000, "迟到回调")).isFalse();
+        assertThat(outbox.findDue(GOODS_ID, now + 2000, 10)).isEmpty();
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("4");
+    }
+
+    @Test
+    void invalidSendIndexCannotConsumeStockOrBeOverwrittenByWarmup() {
+        String dueKey = RedisKeys.seckillPublishDue(GOODS_ID);
+        redis.opsForValue().set(dueKey, "invalid");
+        assertThatThrownBy(() -> warmup.warmup(GOODS_ID)).isInstanceOf(IllegalStateException.class);
+        redis.delete(dueKey);
+        warmup.warmup(GOODS_ID);
+        redis.opsForValue().set(dueKey, "invalid");
+        SeckillRedisOutbox.Reservation rejected = outbox.reserve(1L, GOODS_ID, requestId());
+        assertThat(rejected.getStatus()).isEqualTo(SeckillReserveStatus.NOT_READY);
+        assertThat(redis.opsForValue().get(keys().get(0))).isEqualTo("5");
+        assertThat(redis.opsForHash().hasKey(keys().get(2), "state:" + rejected.getRequestId())).isFalse();
+    }
+
+    @Test
+    void clientAttemptIsScopedByUserAndGoods() {
+        warmup.warmup(GOODS_ID);
+        String clientRequestId = requestId();
+        SeckillRedisOutbox.Reservation first = outbox.reserve(1L, GOODS_ID, clientRequestId);
+        SeckillRedisOutbox.Reservation second = outbox.reserve(2L, GOODS_ID, clientRequestId);
+        SeckillRedisOutbox.Reservation otherGoods = outbox.reserve(1L, GOODS_ID + 1, clientRequestId);
+        assertThat(first.getStatus()).isEqualTo(SeckillReserveStatus.SUCCESS);
+        assertThat(second.getStatus()).isEqualTo(SeckillReserveStatus.SUCCESS);
+        assertThat(otherGoods.getStatus()).isEqualTo(SeckillReserveStatus.NOT_READY);
+        assertThat(Arrays.asList(first.getRequestId(), second.getRequestId(), otherGoods.getRequestId()))
+                .doesNotHaveDuplicates();
     }
 
     private List<SeckillReserveStatus> concurrentReservations(boolean sameUser, boolean sameRequest) throws Exception {

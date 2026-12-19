@@ -1,7 +1,7 @@
--- KEYS：1库存String，2活动Hash，3资格及请求状态Hash（与reserve完全一致）。
+-- KEYS：1库存String，2活动Hash，3资格及请求状态Hash，4可选的异步发送到期索引。
 -- ARGV：1用户ID，2请求ID，3已提交的order_info.id。
 -- 返回值对应SeckillStockMutationStatus。订单是否提交由Java调用方保证。
-if #KEYS ~= 3 or #ARGV ~= 3 then
+if (#KEYS ~= 3 and #KEYS ~= 4) or #ARGV ~= 3 then
     return 6
 end
 
@@ -56,4 +56,7 @@ if oldOrder then return 2 end
 
 -- 已预扣过库存，确认只写状态和订单号，不再扣减。
 redis.call('HMSET', KEYS[3], stateField, 'CONFIRMED', orderField, orderId)
+if KEYS[4] and redis.call('TYPE', KEYS[4]).ok == 'zset' then
+    redis.call('ZREM', KEYS[4], requestId)
+end
 return 0
